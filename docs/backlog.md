@@ -36,3 +36,13 @@ what finishing it produces. Delete an entry when it ships; the commit records it
   e.g. a fresh-subagent critique of the drafted thread against those passes.
 - **Done when**: under-specified for now. First step is to collect the cuts made in the next few
   planning sessions and name what each one was.
+
+## A visual of a flow in progress
+
+- **Problem**: following a feature through the flow means reading the spec, plan, ledger and state
+  files as raw markdown. A graphic view would show it at a glance, e.g. the local files rendered as
+  a page with phase tabs.
+- **Constraint from the dev-flow page**: no hand-set "you are here" marker (it drifts from the real
+  files) and no skill pushing its state to a page. A view that reads the files on disk avoids both.
+- **Done when**: under-specified, needs design. First step is a sketch of the one view that would
+  have saved a lookup this week.
