@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dev Flow Reference</title>
+<meta name="description" content="Visual reference for the feature-spec → slice-plan → slice-loop → slice-tdd flow. Hand-written from the SKILL.md files.">
+<style>
+:root {
+  --bg: #fbfaf7; --panel: #ffffff; --ink: #1d1c1a; --muted: #6b6860; --line: #e3e0d8;
+  --agent: #4a4844; --you: #c2410c; --sub: #2563eb; --builder: #15803d;
+  --code-bg: #f1efe9; --tab-active: #1d1c1a; --tab-ink: #fbfaf7;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #161614; --panel: #1f1e1c; --ink: #ecebe6; --muted: #a09d94; --line: #34322e;
+    --agent: #c9c6bd; --you: #fb923c; --sub: #60a5fa; --builder: #4ade80;
+    --code-bg: #2a2926; --tab-active: #ecebe6; --tab-ink: #161614;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #161614; --panel: #1f1e1c; --ink: #ecebe6; --muted: #a09d94; --line: #34322e;
+  --agent: #c9c6bd; --you: #fb923c; --sub: #60a5fa; --builder: #4ade80;
+  --code-bg: #2a2926; --tab-active: #ecebe6; --tab-ink: #161614;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1120px; margin: 0 auto; padding: 24px 16px 48px; }
+h1 { font-size: 22px; margin: 0 0 4px; }
+h2 { font-size: 17px; margin: 0 0 12px; }
+h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 8px; }
+p { margin: 0 0 8px; }
+code { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code-bg);
+  padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+.sub { color: var(--muted); margin-bottom: 20px; }
+
+nav { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 20px; }
+nav a { text-decoration: none; color: var(--ink); border: 1px solid var(--line); background: var(--panel);
+  padding: 6px 12px; border-radius: 999px; font-size: 14px; }
+nav a[aria-selected="true"] { background: var(--tab-active); color: var(--tab-ink); border-color: var(--tab-active); }
+section.tab { display: none; }
+section.tab.on { display: block; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--muted); margin-bottom: 16px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+
+/* markers */
+.mk { flex: 0 0 auto; width: 14px; height: 14px; display: inline-block; margin-top: 3px; }
+.agent > .mk, .mk.agent { background: var(--agent); border-radius: 50%; }
+.you > .mk, .mk.you { background: var(--you); transform: rotate(45deg) scale(.85); border-radius: 2px; }
+.sub > .mk, .mk.sub { border: 2px dashed var(--sub); border-radius: 50%; }
+.builder > .mk, .mk.builder { background: var(--builder); border-radius: 3px; }
+
+.layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 20px; align-items: start; }
+@media (max-width: 760px) { .layout { grid-template-columns: 1fr; } }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+
+/* state track */
+ol.track { list-style: none; margin: 0; padding: 0; position: relative; }
+ol.track > li, .cycle > ol > li { display: flex; gap: 12px; padding: 8px 0; position: relative; }
+ol.track > li:not(:last-child)::before, .cycle > ol > li:not(:last-child)::before {
+  content: ""; position: absolute; left: 6px; top: 24px; bottom: -6px; border-left: 2px solid var(--line); }
+.step b { display: block; }
+.step p { color: var(--muted); font-size: 14px; margin: 2px 0 0; }
+.step .who { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.you .who { color: var(--you); } .sub .who { color: var(--sub); } .builder .who { color: var(--builder); }
+.agent .who { color: var(--muted); }
+.cycle { border: 1px dashed var(--line); border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
+.cycle > .label { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.cycle > ol { list-style: none; margin: 4px 0 0; padding: 0; }
+.cycle .back { font-size: 13px; color: var(--muted); margin-top: 4px; }
+
+dl.io { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; }
+dl.io dt { font-weight: 600; } dl.io dd { margin: 0; }
+ul.plain { margin: 0; padding-left: 18px; } ul.plain li { margin: 3px 0; }
+.status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+.status .arrow { color: var(--muted); }
+.note { font-size: 13px; color: var(--muted); }
+
+/* overview flow */
+.flow { display: grid; grid-template-columns: repeat(7, auto); align-items: stretch; gap: 8px; }
+.flow .node { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.flow .node a { color: var(--ink); font-weight: 700; text-decoration: none; }
+.flow .node p { font-size: 13px; color: var(--muted); margin: 4px 0 0; }
+.flow .edge { display: flex; flex-direction: column; justify-content: center; align-items: center;
+  text-align: center; font-size: 12px; color: var(--muted); min-width: 92px; }
+.flow .edge .ar { font-size: 20px; line-height: 1; color: var(--ink); }
+@media (max-width: 900px) {
+  .flow { grid-template-columns: 1fr; }
+  .flow .edge { flex-direction: row; gap: 8px; min-width: 0; }
+  .flow .edge .ar { transform: rotate(90deg); }
+}
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+td.y { color: var(--builder); font-weight: 700; } td.n { color: var(--muted); }
+.scroll { overflow-x: auto; }
+footer { margin-top: 12px; font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+<h1>Dev flow</h1>
+<p class="sub">feature-spec → slice-plan → slice-loop → slice-tdd. Written by hand from each <code>SKILL.md</code> and its format file; each tab's footer names the commit it reflects.</p>
+
+<nav role="tablist">
+  <a href="#overview" role="tab">Overview</a>
+  <a href="#feature-spec" role="tab">feature-spec</a>
+  <a href="#slice-plan" role="tab">slice-plan</a>
+  <a href="#slice-loop" role="tab">slice-loop</a>
+  <a href="#slice-tdd" role="tab">slice-tdd</a>
+</nav>
+
+<div class="legend">
+  <span><i class="mk agent"></i> agent step</span>
+  <span><i class="mk you"></i> your decision</span>
+  <span><i class="mk sub"></i> subagent step</span>
+  <span><i class="mk builder"></i> the builder</span>
+</div>
+
+<!-- ============================== OVERVIEW ============================== -->
+<section class="tab" id="tab-overview">
+  <div class="card">
+    <h2>Handoffs</h2>
+    <div class="flow">
+      <div class="node"><a href="#feature-spec">feature-spec</a><p>settles what, observed from outside</p></div>
+      <div class="edge"><span class="ar">→</span><span><code>spec-*.md</code><br>signed off</span></div>
+      <div class="node"><a href="#slice-plan">slice-plan</a><p>orders it into reviewable PRs</p></div>
+      <div class="edge"><span class="ar">→</span><span><code>slices-*.md</code><br>agreed</span></div>
+      <div class="node"><a href="#slice-loop">slice-loop</a><p>builds the plan one PR at a time</p></div>
+      <div class="edge"><span class="ar">⇄</span><span>handoff block →<br>← <code>handback-*-NN.md</code></span></div>
+      <div class="node"><a href="#slice-tdd">slice-tdd</a><p>builds one PR test-first</p></div>
+    </div>
+    <p class="note" style="margin-top:10px">slice-tdd is one of slice-loop's strategies (<code>acceptance</code>, <code>internal</code>, <code>yolo</code>). The others — <code>direct</code>, <code>hand</code>, <code>navigator</code> — get no block and send back no report; the loop closes those itself.</p>
+  </div>
+
+  <div class="layout">
+    <div class="card">
+      <h2>Where you say yes</h2>
+      <table>
+        <tr><th>Skill</th><th>Your call</th></tr>
+        <tr><td>feature-spec</td><td>Each interview answer (one question, with a recommendation) · sign-off of the whole spec · whether to post it anywhere</td></tr>
+        <tr><td>slice-plan</td><td>The adopted criteria · a proposed split · <b>“Are we aligned?”</b> · each ticket write</td></tr>
+        <tr><td>slice-loop</td><td>Proceed around a red baseline · <b>the strategy for each PR</b> · the net's human-only proofs · <b>approving each squashed PR</b> · any abandon · drops, reorders, widenings · deleting the ledger · pushing</td></tr>
+        <tr><td>slice-tdd</td><td><b>The design gate</b> (<code>acceptance</code>, <code>yolo</code>) · which proofs become suite tests · a BUILD departure · walking human-only proofs at SHIP</td></tr>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>Shared mechanics</h2>
+      <div class="scroll">
+      <table>
+        <tr><th></th><th>spec</th><th>plan</th><th>loop</th><th>tdd</th></tr>
+        <tr><td>Rules in Force header in its file</td><td class="y">✓</td><td class="n">—</td><td class="y">✓</td><td class="y">✓</td></tr>
+        <tr><td>Files untracked via <code>.git/info/exclude</code></td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="n">—</td></tr>
+        <tr><td><code>find</code>, never ripgrep, at startup</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="n">—</td></tr>
+        <tr><td>Heavy work in subagents</td><td class="n">—</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td></tr>
+      </table>
+      </div>
+      <ul class="plain note" style="margin-top:8px">
+        <li><b>Header:</b> re-read at fixed points; on disk, so it survives compaction and lands at the end of context. The plan file has none. The spec's is deleted at sign-off.</li>
+        <li><b>Untracked:</b> so <code>git add -A</code> can't ship it and a rollback can't erase it. slice-tdd's state file is the exception: it is committed, so rolling back a commit restores state too, and hand-back removes it.</li>
+        <li><b>find:</b> the files are excluded, so an ignore-aware search skips them and you start a duplicate. slice-tdd is told where its state file is.</li>
+        <li><b>Subagents:</b> slice-plan's net trace; slice-loop's net and design review; nearly all of slice-tdd. feature-spec interviews in-session.</li>
+      </ul>
+    </div>
+  </div>
+  <footer>Source: <code>skills/*/SKILL.md</code> at <code>296df04</code>.</footer>
+</section>
+
+<!-- ============================== FEATURE-SPEC ============================== -->
+<section class="tab" id="tab-feature-spec">
+  <div class="layout">
+    <div class="card">
+      <h2>feature-spec</h2>
+      <ol class="track">
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Startup</b><p><code>find</code> for <code>spec-*.md</code>. Resume a drafting one; a signed-off one reopens; an adopted one is frozen — changes go to its plan.</p></div></li>
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Gather</b><p>Input, codebase (what it does today), tickets and docs — read-only. Create the spec file, header verbatim, Status <code>drafting</code>, exclude it.</p></div></li>
+        <li class="step you"><span class="mk"></span><div><span class="who">you</span><b>Interview</b><p>One question at a time, each with a recommended answer. Problem → audit existing AC → actors → main path → edges → failures → what must not change → scope → constraints. Each answer written to the file at once.</p></div></li>
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Exit check</b><p>Against the file, not the conversation. Any failure is the next question.</p></div></li>
+        <li class="step you"><span class="mk"></span><div><span class="who">you</span><b>Sign-off</b><p>Whole spec presented. On yes: header and Scope Candidates deleted, Status <code>signed off</code>.</p></div></li>
+        <li class="step you"><span class="mk"></span><div><span class="who">you</span><b>Post it?</b><p>Only to systems the session has a tool for.</p></div></li>
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Hand off</b><p>Names the file; next is slice-plan.</p></div></li>
+      </ol>
+    </div>
+    <div>
+      <div class="card">
+        <h3>In / out / done when</h3>
+        <dl class="io">
+          <dt>In</dt><dd>A one-liner, ticket or doc; the codebase, read-only. Declines refactors and spikes.</dd>
+          <dt>Out</dt><dd><code>&lt;plans-dir&gt;/spec-&lt;name&gt;.md</code> — AC with examples, constraints, out of scope, deferred, assumptions, design hypothesis.</dd>
+          <dt>Done when</dt><dd>The exit check passes and you sign off.</dd>
+        </dl>
+      </div>
+      <div class="card">
+        <h3>Status values</h3>
+        <div class="status"><code>drafting</code><span class="arrow">→</span><code>signed off YYYY-MM-DD</code><span class="arrow">→</span><code>adopted: &lt;plan&gt;</code></div>
+        <p class="note">slice-plan writes <code>adopted:</code> at its gate. Signed off can reopen to drafting; adopted cannot.</p>
+      </div>
+      <div class="card">
+        <h3>Rules in force</h3>
+        <ul class="plain">
+          <li>Every AC names who observes it and where; if only a code reader could, it's design.</li>
+          <li>For a design item, ask “what breaks, for whom, if we don't?” — that's the AC.</li>
+          <li>Every AC has a concrete example.</li>
+          <li>A deferred question never blocks an AC — the AC defers with it.</li>
+          <li>A constraint cites who imposed it; a preference is design.</li>
+          <li>Stop when the exit check passes.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <footer>Source: <code>skills/feature-spec/</code> at <code>a4ae3e7</code>.</footer>
+</section>
+
+<!-- ============================== SLICE-PLAN ============================== -->
+<section class="tab" id="tab-slice-plan">
+  <div class="layout">
+    <div class="card">
+      <h2>slice-plan</h2>
+      <ol class="track">
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Startup</b><p><code>find</code> for <code>slices-*.md</code> (then grep for a renamed one) and for signed-off specs. Drafting plan → resume at the gate.</p></div></li>
+        <li class="step you"><span class="mk"></span><div><span class="who">you</span><b>Inputs</b><p>A signed-off spec is adopted verbatim and confirmed, not re-interviewed. Tickets are source material; disagreements recorded as <i>Differs from ticket</i>.</p></div></li>
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Feature &amp; criteria</b><p>Sharpen the definition; each criterion names its observer. Presented for confirmation.</p></div></li>
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>PR sequence</b><p>Reads <code>slicing.md</code> in full first. Steel thread opens it where needed (<code>Kind: thread</code>).</p></div></li>
+        <li class="step sub"><span class="mk"></span><div><span class="who">subagent</span><b>Regression net</b><p><code>pin-impacted-flows</code> in <code>trace</code> mode over the code the PRs touch. Each entry owned by the first PR touching its consumer.</p></div></li>
+        <li class="step you"><span class="mk"></span><div><span class="who">you</span><b>Split check</b><p>If it suggests splitting, you decide; a split writes child plans instead.</p></div></li>
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Write it down</b><p>Plan file, Status <code>drafting</code>, excluded — before the gate, so compaction can't lose it.</p></div></li>
+        <li class="step you"><span class="mk"></span><div><span class="who">you</span><b>Alignment gate</b><p>Feature, criteria, constraints, net (human-only count), PRs, ticket diffs, the permanent slug, the spec's leftovers. “Are we aligned?”</p></div></li>
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Stop</b><p>Offers build, publish tickets, or stop. Starts none.</p></div></li>
+      </ol>
+    </div>
+    <div>
+      <div class="card">
+        <h3>In / out / done when</h3>
+        <dl class="io">
+          <dt>In</dt><dd>A signed-off spec, tickets, or the conversation.</dd>
+          <dt>Out</dt><dd><code>&lt;plans-dir&gt;/slices-&lt;slug&gt;.md</code> — feature, AC, constraints, regression net, ordered PRs with dependencies.</dd>
+          <dt>Done when</dt><dd>You say aligned: plan <code>agreed</code>, spec <code>adopted:</code>.</dd>
+        </dl>
+      </div>
+      <div class="card">
+        <h3>Status values</h3>
+        <div class="status"><code>drafting</code><span class="arrow">→</span><code>agreed</code></div>
+        <p class="note">Back to drafting only to change feature, criteria, constraints, net or PRs — and with a ledger beside it, only on your yes. Retired = deleted, with its exclude line. After agreed, slice-loop writes only re-slices and net entries.</p>
+      </div>
+      <div class="card">
+        <h3>Rules</h3>
+        <p class="note">The plan file carries no header; these are from <code>SKILL.md</code>.</p>
+        <ul class="plain">
+          <li>Plan only — build nothing.</li>
+          <li>Never edit the spec, except its Status at the gate.</li>
+          <li>Each PR: one behavior sentence, no “and”.</li>
+          <li>Read <code>slicing.md</code> in full before drafting; not from memory.</li>
+          <li>The net comes from the code, never the spec.</li>
+          <li><code>NN</code> is an identity, never reused; the slug is permanent.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <footer>Source: <code>skills/slice-plan/</code> at <code>2801113</code>.</footer>
+</section>
+
+<!-- ============================== SLICE-LOOP ============================== -->
+<section class="tab" id="tab-slice-loop">
+  <div class="layout">
+    <div class="card">
+      <h2>slice-loop</h2>
+      <ol class="track">
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Setup, once</b><p>Confirm <code>agreed</code>; clean tree; full suite green (a red baseline is your call); base branch; create the ledger in one write; exclude ledger and reports.</p></div></li>
+      </ol>
+      <div class="cycle">
+        <span class="label">Per-PR cycle</span>
+        <ol>
+          <li class="step you"><span class="mk"></span><div><span class="who">you</span><b>Choose the builder</b><p>A brief of the PR, one recommended strategy. Recorded <code>chosen</code> before any code. Never carried forward silently.</p></div></li>
+          <li class="step agent"><span class="mk"></span><div><span class="who">agent · subagent</span><b>Prepare the branch and net</b><p>Cut <code>&lt;slug&gt;/NN-&lt;pr&gt;</code> off the previous PR's branch → <code>in progress</code>. Wait for the last suite run. Lay the net (<code>pin-impacted-flows</code>, <code>lay</code>), proven red.</p></div></li>
+          <li class="step builder"><span class="mk"></span><div><span class="who">builder</span><b>The builder builds</b><p>slice-tdd with the handoff block, in-session · you by hand · navigator. The loop writes code itself only under <code>direct</code>.</p></div></li>
+          <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Take it back</b><p>Report with all six headings → copied into the ledger → deleted. Judged by disk, not the report. <code>blocked</code> → supply, re-slice, or abandon.</p></div></li>
+          <li class="step sub"><span class="mk"></span><div><span class="who">subagent</span><b>Boundary checks</b><p>Targeted tests green; net re-checked over the diff; design review (skipped if the guest reported <code>reviewed</code>). Agent triages: cheap fixes committed, rest to backlog.</p></div></li>
+          <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Squash and start the suite</b><p>Clean tree, one commit, full suite in the background.</p></div></li>
+          <li class="step you"><span class="mk"></span><div><span class="who">you</span><b>Your review</b><p>Change the design, reject the slicing, reorder, or call it done. A change is an edit to this PR, amended in.</p></div></li>
+          <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Record shipped</b><p>Status <code>shipped</code>, criteria ticked, backlog. Re-slice after a thread PR.</p></div></li>
+        </ol>
+        <p class="back">↻ next PR, from the strategy question</p>
+      </div>
+      <ol class="track">
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Feature complete → Cleanup</b><p>Every PR shipped with suite green, every criterion ticked, backlog drained. Report the branch stack. Pushing is yours; ledger settled once you say all merged.</p></div></li>
+      </ol>
+    </div>
+    <div>
+      <div class="card">
+        <h3>In / out / done when</h3>
+        <dl class="io">
+          <dt>In</dt><dd>An <code>agreed</code> <code>slices-*.md</code>. Nothing agreed → back to slice-plan.</dd>
+          <dt>Out</dt><dd>A local stack of branches, one commit per PR; the ledger <code>loop-&lt;slug&gt;.md</code>.</dd>
+          <dt>Done when</dt><dd>All PRs shipped and green, all criteria ticked, backlog drained.</dd>
+        </dl>
+      </div>
+      <div class="card">
+        <h3>Strategy</h3>
+        <table>
+          <tr><th>Strategy</th><th>Builder</th><th>For a PR that</th></tr>
+          <tr><td><code>acceptance</code></td><td>slice-tdd</td><td>delivers observable behavior — the default; design gate</td></tr>
+          <tr><td><code>internal</code></td><td>slice-tdd</td><td>is mostly edge cases and internal rules; no gate</td></tr>
+          <tr><td><code>yolo</code></td><td>slice-tdd</td><td>a unit test could only restate; rare</td></tr>
+          <tr><td><code>direct</code></td><td>the loop</td><td>is one obvious edit, or riskless scaffolding</td></tr>
+          <tr><td><code>hand</code></td><td>you</td><td>you want to write</td></tr>
+          <tr><td><code>navigator</code></td><td>you, coached</td><td>you write, with an agent questioning</td></tr>
+        </table>
+        <p class="note" style="margin-top:6px">A <code>refactor</code> or <code>scaffolding</code> PR gets <code>direct</code>, <code>hand</code> or <code>navigator</code> only.</p>
+      </div>
+      <div class="card">
+        <h3>Status values</h3>
+        <div class="status"><b>PR</b> <code>chosen</code><span class="arrow">→</span><code>in progress</code><span class="arrow">→</span><code>shipped</code></div>
+        <div class="status"><b>Attempt</b> <code>in progress</code> · <code>handed back</code> · <code>shipped</code> · <code>blocked:</code> · <code>abandoned:</code> · <code>paused: design done</code></div>
+        <div class="status"><b>Suite</b> <code>running</code><span class="arrow">→</span><code>green</code> | <code>red</code></div>
+      </div>
+      <div class="card">
+        <h3>Rules in force</h3>
+        <ul class="plain">
+          <li>Build only an agreed plan; write to it only to re-slice or add a net entry.</li>
+          <li>One PR = one branch off the previous PR's branch. Names, never shas.</li>
+          <li>Choose the strategy per PR, recorded before the branch. State the obligations at every handoff.</li>
+          <li>Lay the net before code; re-check at every boundary. No executor edits a net proof.</li>
+          <li>Handed back only when the six-heading report exists. Attempt lines closed in place.</li>
+          <li>No code until the previous suite run reads <code>0</code> (paused slice-tdd excepted).</li>
+          <li>No boundary over red. Review, fix, squash, start the suite, then present.</li>
+          <li>Abandon only on your confirmation, as one step.</li>
+          <li>Plan, ledger, reports never committed.</li>
+          <li>A PR you took by hand is yours.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <footer>Source: <code>skills/slice-loop/</code> at <code>08da0f1</code>.</footer>
+</section>
+
+<!-- ============================== SLICE-TDD ============================== -->
+<section class="tab" id="tab-slice-tdd">
+  <div class="layout">
+    <div class="card">
+      <h2>slice-tdd</h2>
+      <ol class="track">
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Startup / Setup</b><p>No block → do nothing. <code>refactor</code>/<code>scaffolding</code> → <code>blocked</code>. Create the state file, header verbatim.</p></div></li>
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>ACCEPT</b><p>Not <code>internal</code>. One acceptance test per observable behavior: human proof first, agent proof only where it isn't weaker.</p></div></li>
+        <li class="step sub"><span class="mk"></span><div><span class="who">subagent</span><b>DESIGN: research and draft</b><p>Interface sketch, design doc with the rejected alternative, criteria tests, files to modify, later-PR findings.</p></div></li>
+        <li class="step sub"><span class="mk"></span><div><span class="who">subagent</span><b>DESIGN: review</b><p>A second, fresh subagent. Main session triages.</p></div></li>
+        <li class="step you"><span class="mk"></span><div><span class="who">you</span><b>Design gate</b><p><code>acceptance</code>, <code>yolo</code>: direction and trade-offs; which proofs to persist. Silence isn't agreement. (Paused here if the host's suite is still running.)</p></div></li>
+        <li class="step sub"><span class="mk"></span><div><span class="who">subagent</span><b>BUILD</b><p>One delegate: MAKE ROOM → RED → GREEN → TIDY (<code>yolo</code>: IMPLEMENT). Returns <code>exit</code>, <code>departure</code> (→ you) or <code>blocked</code>.</p></div></li>
+        <li class="step sub"><span class="mk"></span><div><span class="who">subagent</span><b>REVIEW</b><p>Blind review → triage → fix delegate. A structural fix earns another round, max three. Then lint.</p></div></li>
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent · you</span><b>SHIP</b><p>Gate on acceptance tests, unit tests, lint and review together. You walk any human-only proof.</p></div></li>
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>HAND BACK</b><p>Report written, then state file removed. No squash, no PR.</p></div></li>
+      </ol>
+    </div>
+    <div>
+      <div class="card">
+        <h3>In / out / done when</h3>
+        <dl class="io">
+          <dt>In</dt><dd>slice-loop's handoff block: behavior, criteria, branch, mode, report path.</dd>
+          <dt>Out</dt><dd>Commits on the branch; <code>handback-&lt;slug&gt;-NN.md</code> with six headings — Outcome, Review, Criteria proof, Carry-forward, Later-PR discoveries, Learned.</dd>
+          <dt>Done when</dt><dd>The SHIP gate holds and the report is written.</dd>
+        </dl>
+      </div>
+      <div class="card">
+        <h3>Status values</h3>
+        <div class="status"><b>Phase</b> <code>ACCEPT</code><span class="arrow">→</span><code>DESIGN</code><span class="arrow">→</span><code>MAKE ROOM</code><span class="arrow">→</span><code>RED</code><span class="arrow">→</span><code>GREEN</code><span class="arrow">→</span><code>TIDY</code><span class="arrow">→</span><code>REVIEW</code><span class="arrow">→</span><code>SHIP</code><span class="arrow">→</span><code>HAND BACK</code></div>
+        <div class="status"><b>Outcome</b> <code>handed back</code> · <code>blocked:</code> · <code>paused: design done</code></div>
+        <div class="status"><b>Acceptance row</b> <code>pending</code><span class="arrow">→</span><code>pass</code> | <code>fail</code> | <code>pass: user-confirmed</code></div>
+        <p class="note">Each phase's closing commit sets the next phase. The state file is committed, unlike every other file here.</p>
+      </div>
+      <div class="card">
+        <h3>Rules in force</h3>
+        <ul class="plain">
+          <li><code>acceptance</code>: tests first, human proof never weakened, no BUILD until you agree. <code>internal</code>: behavior list is the target. <code>yolo</code>: no unit tests.</li>
+          <li>Main session triages and asks; delegates do the rest. It reads the state file, never the diff.</li>
+          <li>Keep behavior the slice doesn't change; reshape structure freely.</li>
+          <li>Pin untested code before changing it. A RED test that passes gets a mutation check. Three flat runs → discard.</li>
+          <li>Review is blind, max three rounds. Backlog findings that tighten earlier tests or ask for missing behavior.</li>
+          <li>Write no loop file; commit as you go; hand back with a report.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <footer>Source: <code>skills/slice-tdd/</code> at <code>34d70ce</code>.</footer>
+</section>
+</main>
+<script>
+(function () {
+  var ids = ["overview", "feature-spec", "slice-plan", "slice-loop", "slice-tdd"];
+  function show() {
+    var id = location.hash.slice(1);
+    if (ids.indexOf(id) < 0) id = "overview";
+    ids.forEach(function (t) {
+      document.getElementById("tab-" + t).classList.toggle("on", t === id);
+    });
+    document.querySelectorAll("nav a").forEach(function (a) {
+      a.setAttribute("aria-selected", a.getAttribute("href") === "#" + id ? "true" : "false");
+    });
+  }
+  window.addEventListener("hashchange", show);
+  show();
+})();
+</script>
+</body>
+</html>
