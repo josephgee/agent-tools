@@ -224,7 +224,7 @@ footer { margin-top: 12px; font-size: 13px; color: var(--muted); }
         <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Startup</b><p><code>find</code> for <code>slices-*.md</code> (then grep for a renamed one) and for signed-off specs. Drafting plan → resume at the gate.</p></div></li>
         <li class="step you"><span class="mk"></span><div><span class="who">you</span><b>Inputs</b><p>A signed-off spec is adopted verbatim and confirmed, not re-interviewed. Tickets are source material; disagreements recorded as <i>Differs from ticket</i>.</p></div></li>
         <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Feature &amp; criteria</b><p>Sharpen the definition; each criterion names its observer. Presented for confirmation.</p></div></li>
-        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>PR sequence</b><p>Reads <code>slicing.md</code> in full first. Steel thread opens it where needed (<code>Kind: thread</code>).</p></div></li>
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>PR sequence</b><p>Every PR drafted to the slicing criteria, beside — read from <code>slicing.md</code> in full, never from memory.</p></div></li>
         <li class="step sub"><span class="mk"></span><div><span class="who">subagent</span><b>Regression net</b><p><code>pin-impacted-flows</code> in <code>trace</code> mode over the code the PRs touch. Each entry owned by the first PR touching its consumer.</p></div></li>
         <li class="step you"><span class="mk"></span><div><span class="who">you</span><b>Split check</b><p>If it suggests splitting, you decide; a split writes child plans instead.</p></div></li>
         <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Write it down</b><p>Plan file, Status <code>drafting</code>, excluded — before the gate, so compaction can't lose it.</p></div></li>
@@ -238,8 +238,25 @@ footer { margin-top: 12px; font-size: 13px; color: var(--muted); }
         <dl class="io">
           <dt>In</dt><dd>A signed-off spec, tickets, or the conversation.</dd>
           <dt>Out</dt><dd><code>&lt;plans-dir&gt;/slices-&lt;slug&gt;.md</code> — feature, AC, constraints, regression net, ordered PRs with dependencies.</dd>
-          <dt>Done when</dt><dd>You say aligned: plan <code>agreed</code>, spec <code>adopted:</code>.</dd>
+          <dt>Done when</dt><dd>Every PR meets the slicing criteria and you say aligned: plan <code>agreed</code>, spec <code>adopted:</code>.</dd>
         </dl>
+      </div>
+      <div class="card" style="border-color: var(--ink)">
+        <h3>Slicing criteria — every PR must meet these</h3>
+        <p class="note">From <code>references/slicing.md</code>. These define a valid plan.</p>
+        <ul class="plain">
+          <li><b>Changes observable behavior.</b> A user or consumer sees something different after it merges. Trivial is fine. <code>refactor</code> / <code>scaffolding</code> only as a recorded exception, with a one-sentence reason, after trying once to attach it to a behavior.</li>
+          <li><b>Sizing test</b> — all must hold:
+            <ul class="plain">
+              <li>behavior in one sentence, no “and”</li>
+              <li>a reviewer reads the whole diff in one sitting, no map</li>
+              <li>no “here's the plan” preamble needed</li>
+              <li>the executor needs no multi-step design of its own</li>
+            </ul>
+            In doubt, split.</li>
+          <li><b>Steel thread first</b> when the ground is new (<code>Kind: thread</code>): one new mechanism; no qualifiers in its sentence; existing seams reused; <b>Merge safety</b> <code>live</code> or <code>inert:</code>; its test asserts the seam, not the content.</li>
+          <li><b>Never:</b> horizontal layers · wiring-only · red at the boundary · deferred observability · kitchen sink · slicing to suit a strategy.</li>
+        </ul>
       </div>
       <div class="card">
         <h3>Status values</h3>
@@ -252,8 +269,6 @@ footer { margin-top: 12px; font-size: 13px; color: var(--muted); }
         <ul class="plain">
           <li>Plan only — build nothing.</li>
           <li>Never edit the spec, except its Status at the gate.</li>
-          <li>Each PR: one behavior sentence, no “and”.</li>
-          <li>Read <code>slicing.md</code> in full before drafting; not from memory.</li>
           <li>The net comes from the code, never the spec.</li>
           <li><code>NN</code> is an identity, never reused; the slug is permanent.</li>
         </ul>
