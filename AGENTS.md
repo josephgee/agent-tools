@@ -7,7 +7,8 @@ step — the content *is* the product.
 A skill may bundle its own supporting scripts under its directory when a `SKILL.md` genuinely
 can't do the job alone (e.g. `navigator`'s file watcher). Keep such scripts self-contained in
 that skill, dependency-light, and documented in the skill's own `README.md` — don't grow them
-into a shared top-level code directory.
+into a shared top-level code directory. A tool *you* run, not an agent, lives beside its docs under
+`docs/<tool>/` on the same terms (e.g. `docs/flow-view/`).
 
 See `README.md` for what this repo is and how things get installed. This file covers how to work
 within it. Design notes for larger efforts live in `docs/designs/`.

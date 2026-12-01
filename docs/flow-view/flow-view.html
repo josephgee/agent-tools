@@ -6,7 +6,7 @@
 <title>Flow In Progress</title>
 <!--
   Live view of one worktree's feature flow: spec, plan, ledger and slice-tdd state.
-  Opened by scripts/flow-view, which copies this page into the worktree's git dir and rewrites
+  Opened by ./flow-view, which copies this page into the worktree's git dir and rewrites
   data.js beside it every few seconds. Opened directly from here it has no data.
   It parses the formats in feature-spec/spec-format.md, slice-plan/plan-format.md,
   slice-loop/ledger-format.md and slice-tdd/state-format.md. When one changes, update the parsers
@@ -387,7 +387,7 @@ function pane(F, tab, cur){
 }
 
 // ---------- loading ----------
-// scripts/flow-view rewrites data.js beside this page every few seconds:
+// ./flow-view rewrites data.js beside this page every few seconds:
 // window.FLOW_DATA = {t: <unix s>, worktree, plans, files: {name: {m: <mtime ms>, b: <base64>}}}
 let WT = '', LAST_SIG = null;
 const decode = b => new TextDecoder().decode(Uint8Array.from(atob(b), c => c.charCodeAt(0)));
