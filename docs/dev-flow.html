@@ -125,14 +125,15 @@ footer { margin-top: 12px; font-size: 13px; color: var(--muted); }
     <h2>Handoffs</h2>
     <div class="flow">
       <div class="node"><a href="#feature-spec">feature-spec</a><p>settles what, observed from outside</p></div>
-      <div class="edge"><span class="ar">→</span><span><code>spec-*.md</code><br>signed off</span></div>
+      <div class="edge"><span class="ar">→</span><span><code>spec-*.md</code><br><b>AC1…ACn</b>, signed off</span></div>
       <div class="node"><a href="#slice-plan">slice-plan</a><p>orders it into reviewable PRs</p></div>
       <div class="edge"><span class="ar">→</span><span><code>slices-*.md</code><br>agreed</span></div>
       <div class="node"><a href="#slice-loop">slice-loop</a><p>builds the plan one PR at a time</p></div>
       <div class="edge"><span class="ar">⇄</span><span>handoff block →<br>← <code>handback-*-NN.md</code></span></div>
       <div class="node"><a href="#slice-tdd">slice-tdd</a><p>builds one PR test-first</p></div>
     </div>
-    <p class="note" style="margin-top:10px">slice-tdd is one of slice-loop's strategies (<code>acceptance</code>, <code>internal</code>, <code>yolo</code>). The others — <code>direct</code>, <code>hand</code>, <code>navigator</code> — get no block and send back no report; the loop closes those itself.</p>
+    <p style="margin-top:10px"><b>The numbered acceptance criteria are the contract.</b> feature-spec exits with <code>AC1…ACn</code>, never renumbered. slice-plan copies them verbatim with their IDs, each PR names the ones it advances, slice-loop ticks each one with the test that proves it, and the feature isn't complete until every one is ticked.</p>
+    <p class="note">slice-tdd is one of slice-loop's strategies (<code>acceptance</code>, <code>internal</code>, <code>yolo</code>). The others — <code>direct</code>, <code>hand</code>, <code>navigator</code> — get no block and send back no report; the loop closes those itself.</p>
   </div>
 
   <div class="layout">
@@ -181,7 +182,7 @@ footer { margin-top: 12px; font-size: 13px; color: var(--muted); }
         <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Exit check</b><p>Against the file, not the conversation. Any failure is the next question.</p></div></li>
         <li class="step you"><span class="mk"></span><div><span class="who">you</span><b>Sign-off</b><p>Whole spec presented. On yes: header and Scope Candidates deleted, Status <code>signed off</code>.</p></div></li>
         <li class="step you"><span class="mk"></span><div><span class="who">you</span><b>Post it?</b><p>Only to systems the session has a tool for.</p></div></li>
-        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Hand off</b><p>Names the file; next is slice-plan.</p></div></li>
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Hand off</b><p>Names the file and its numbered AC; next is slice-plan.</p></div></li>
       </ol>
     </div>
     <div>
@@ -189,8 +190,8 @@ footer { margin-top: 12px; font-size: 13px; color: var(--muted); }
         <h3>In / out / done when</h3>
         <dl class="io">
           <dt>In</dt><dd>A one-liner, ticket or doc; the codebase, read-only. Declines refactors and spikes.</dd>
-          <dt>Out</dt><dd><code>&lt;plans-dir&gt;/spec-&lt;name&gt;.md</code> — AC with examples, constraints, out of scope, deferred, assumptions, design hypothesis.</dd>
-          <dt>Done when</dt><dd>The exit check passes and you sign off.</dd>
+          <dt>Out</dt><dd><code>&lt;plans-dir&gt;/spec-&lt;name&gt;.md</code>, led by <b>a numbered list of acceptance criteria — <code>AC1…ACn</code> — that the build must meet</b>, each with a concrete example. IDs are stable: a removed AC leaves a gap. Around them: constraints, out of scope, deferred, assumptions, design hypothesis.</dd>
+          <dt>Done when</dt><dd>Every AC passes the observer test with an example, the rest of the exit check passes, and you sign off.</dd>
         </dl>
       </div>
       <div class="card">
