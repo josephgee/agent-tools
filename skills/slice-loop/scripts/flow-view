@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# flow-view — watch this worktree's feature flow (spec, plan, ledger, slice-tdd state) in a
+# browser pane. Run it from inside the worktree; it runs in the foreground until Ctrl-C.
+#
+#   flow-view [plans-dir]     plans-dir relative to the worktree root; default: whichever of
+#                             plans/, docs/plans/, .plans/ exists
+#
+# Copies flow-view.html into the worktree's git dir (never tracked, removed with the worktree)
+# and rewrites data.js beside it every FLOW_VIEW_INTERVAL seconds (default 3). Opens the page
+# with `cmux browser open` when cmux is on PATH; otherwise prints the file:// URL to open.
+# Needs only bash, git, date, base64.
+set -euo pipefail
+
+interval="${FLOW_VIEW_INTERVAL:-3}"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+top="$(git rev-parse --show-toplevel)"
+
+if [ $# -gt 0 ]; then
+  plans="$1"
+else
+  plans=""
+  for d in plans docs/plans .plans; do
+    [ -d "$top/$d" ] || continue
+    if [ -n "$plans" ]; then
+      echo "flow-view: both $plans/ and $d/ exist; pass the one to watch" >&2; exit 1
+    fi
+    plans="$d"
+  done
+fi
+if [ -z "$plans" ] || [ ! -d "$top/$plans" ]; then
+  echo "flow-view: no plans dir (plans/, docs/plans/, .plans/) under $top" >&2; exit 1
+fi
+
+out="$(git rev-parse --absolute-git-dir)/flow-view"
+mkdir -p "$out"
+cp "$here/flow-view.html" "$out/index.html"
+
+url="file://$out/index.html"
+if command -v cmux >/dev/null 2>&1; then cmux browser open "$url"; fi
+echo "flow-view: watching $top/$plans"
+echo "flow-view: $url  (Ctrl-C to stop)"
+
+jstr() { local s="${1//\\/\\\\}"; printf '%s' "${s//\"/\\\"}"; }   # escape for a JS string
+
+while :; do
+  {
+    printf 'window.FLOW_DATA={"t":%s,"worktree":"%s","plans":"%s","files":{' \
+      "$(date +%s)" "$(jstr "$(basename "$top")")" "$(jstr "$plans")"
+    sep=""
+    for f in "$top/$plans"/{spec,slices,loop,slice-tdd,handback}-*.md; do
+      [ -f "$f" ] || continue
+      n="$(basename "$f")"
+      # base64 has no quotes or backslashes, so file contents need no escaping
+      printf '%s"%s":{"m":%s000,"b":"%s"}' "$sep" "$(jstr "$n")" "$(date -r "$f" +%s)" \
+        "$(base64 < "$f" | tr -d '\n')"
+      sep=","
+    done
+    printf '}};\n'
+  } > "$out/data.js.tmp"
+  mv "$out/data.js.tmp" "$out/data.js"   # atomic: the page never loads a half-written file
+  sleep "$interval"
+done
