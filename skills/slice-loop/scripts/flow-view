@@ -36,7 +36,7 @@ mkdir -p "$out"
 cp "$here/flow-view.html" "$out/index.html"
 
 url="file://$out/index.html"
-if command -v cmux >/dev/null 2>&1; then cmux browser open "$url"; fi
+if command -v cmux >/dev/null 2>&1; then cmux browser open "$url" || true; fi
 echo "flow-view: watching $top/$plans"
 echo "flow-view: $url  (Ctrl-C to stop)"
 
@@ -50,6 +50,7 @@ while :; do
     for f in "$top/$plans"/{spec,slices,loop,slice-tdd,handback}-*.md; do
       [ -f "$f" ] || continue
       n="$(basename "$f")"
+      case "$n" in *[[:cntrl:]]*) continue ;; esac   # a newline in a name would break data.js
       # base64 has no quotes or backslashes, so file contents need no escaping
       printf '%s"%s":{"m":%s000,"b":"%s"}' "$sep" "$(jstr "$n")" "$(date -r "$f" +%s)" \
         "$(base64 < "$f" | tr -d '\n')"

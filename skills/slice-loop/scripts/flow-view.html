@@ -92,7 +92,7 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;
 const inline = s => esc(s).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>')
   .replace(/\b([A-Z][A-Z0-9]+-\d+)\b/g,'<span class="ticket">$1</span>');
 function sections(md){ // "## Heading" -> body
-  const out = {}; let cur = '_top';
+  const out = {_top:''}; let cur = '_top';
   for (const line of md.split('\n')) {
     const m = line.match(/^##\s+(.+?)\s*$/);
     if (m) { cur = m[1]; out[cur] = ''; } else out[cur] = (out[cur] ?? '') + line + '\n';
@@ -156,7 +156,7 @@ function parseLedger(md){
   const prs = {};
   for (const p of subsections(s.PRs)) prs[p.nn] = {
     status:p.head, strategy:field(p.body,'Strategy'), suite:field(p.body,'Suite'),
-    attempts:[...p.body.matchAll(/^\s{2,}-\s+(.+)$/gm)].map(m=>m[1]),
+    attempts:((p.body.split(/^-\s+\*\*Attempts\*\*:.*$/m)[1]||'').split(/^-\s/m)[0].match(/^\s{2,}-\s+.+$/gm)||[]).map(l=>l.replace(/^\s+-\s+/,'')),
   };
   const criteria = {};
   for (const m of (s.Criteria||'').matchAll(/^-\s+\[(.)\]\s+(AC\d+)(?:\s+[—-]\s+(.*))?$/gm))
@@ -168,7 +168,7 @@ function parseState(md){
   const s = sections(md), rows = [];
   for (const line of (s['Acceptance Tests']||'').split('\n')) {
     if (!/^\|/.test(line) || /^\|\s*-/.test(line) || /^\|\s*Behavior\s*\|/.test(line)) continue;
-    const c = line.split('|').slice(1,-1).map(x=>x.trim());
+    const c = line.replace(/\\\|/g,'\u0000').split('|').slice(1,-1).map(x=>x.trim().replace(/\u0000/g,'|'));
     if (c.length>=4) rows.push({behavior:c[0], human:c[1], agent:c[2], status:c[3]});
   }
   const phaseLine = field(s['Current Position']||'','Phase') || '';
@@ -226,19 +226,20 @@ function acStatus(F, id){
   const by = (F.plan?.prs||[]).filter(p=>p.advances.includes(id));
   if (!F.plan) return {cls:'todo', label:'no plan yet'};
   if (!by.length) return {cls:'fail', label:'no PR advances it'};
-  const live = by.find(p=>prStatus(F,p.nn).cls==='now');
-  if (live) return {cls:'now', label:`building — PR ${live.nn}`};
+  const live = by.find(p=>['now','alert'].includes(prStatus(F,p.nn).cls));
+  if (live) return prStatus(F,live.nn).cls==='alert' ? {cls:'fail', label:`blocked — PR ${live.nn}`} : {cls:'now', label:`building — PR ${live.nn}`};
   return {cls:'todo', label:`planned — PR ${by.map(p=>p.nn).join(', ')}`};
 }
 function rowStatus(s){
   s = (s||'').toLowerCase();
-  if (/pass|green|proven|confirmed/.test(s)) return 'done';
-  if (/fail|red/.test(s)) return 'fail';
-  if (/pending|^$/.test(s)) return 'todo';
+  if (/^(pass|green|proven|confirmed)/.test(s)) return 'done';
+  if (/^(fail|red)\b/.test(s)) return 'fail';
+  if (/^(pending)?$/.test(s)) return 'todo';
   return 'now';
 }
+const specDone = F => /^(signed|adopted)/.test(F.spec?.status || '');
 function stage(F){
-  if (!F.plan) return F.spec?.status?.startsWith('signed') ? 'plan' : 'spec';
+  if (!F.plan) return specDone(F) ? 'plan' : 'spec';
   if (F.plan.status!=='agreed') return 'plan';
   return 'build';
 }
@@ -250,9 +251,11 @@ function ago(t){
 }
 function netStatus(F, r){ // r: merged entry
   if (!r.laid) return {cls:'todo', label: r.ownerPR ? `not laid — PR ${r.ownerPR}` : 'not laid'};
-  const s = F.ledger?.prs[r.ownerPR]?.suite || '';
-  if (/^red/.test(s)) return {cls:'fail', label:'suite red'};
-  if (/^green/.test(s)) return {cls:'done', label:'held — suite green'};
+  const runs = (F.plan?.prs||[]).filter(p => !r.ownerPR || p.nn >= r.ownerPR)
+    .map(p => [p.nn, F.ledger?.prs[p.nn]?.suite]).filter(([, s]) => s);
+  const [nn, s] = runs.at(-1) || ['', ''];
+  if (/^red/.test(s)) return {cls:'fail', label:`suite red at PR ${nn}`};
+  if (/^green/.test(s)) return {cls:'done', label:`held — green at PR ${nn}`};
   return {cls:'now', label:'laid'};
 }
 
@@ -274,7 +277,7 @@ function render(){
   const tab = TAB || defaultTab;
 
   // journey strip
-  const specCls = !F.spec ? (F.plan ? 'todo' : 'now') : F.spec.status?.startsWith('signed') ? 'done' : 'now';
+  const specCls = !F.spec ? (F.plan ? 'todo' : 'now') : specDone(F) ? 'done' : 'now';
   const planCls = !F.plan ? 'todo' : F.plan.status==='agreed' ? 'done' : 'now';
   let strip = `<span class="step ${specCls}" data-tab="spec">Spec${F.spec?'':' (none)'}</span><span class="arrow">→</span>
     <span class="step ${planCls}" data-tab="plan">Plan${F.plan&&F.plan.status!=='agreed'?' · alignment gate':''}</span>`;
@@ -407,7 +410,8 @@ function ingest(D){
   FEATURES = buildFeatures(files);
   for (const F of FEATURES) {
     const slug = F.slug.replace(/^spec:/, '');
-    F.lastWrite = Math.max(0, ...Object.entries(MTIMES).filter(([n]) => n.includes(slug)).map(([, m]) => m));
+    const own = new RegExp(`^((spec|slices|loop)-${slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|(slice-tdd|handback)-${slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-\\d+)\\.md$`);
+    F.lastWrite = Math.max(0, ...Object.entries(MTIMES).filter(([n]) => own.test(n) || n === F.plan?.spec?.split('/').pop()).map(([, m]) => m));
   }
   FEATURES.sort((a, b) => b.lastWrite - a.lastWrite);              // most recently touched first
   const i = FEATURES.findIndex(F => F.slug === SEL_SLUG);
@@ -425,7 +429,10 @@ function poll(){
     meta.textContent = stale ? `flow-view stopped ${ago(D.t * 1000)}: rerun it` : `live · ${D.plans}`;
     meta.classList.toggle('warn', stale);
     const sig = JSON.stringify(Object.entries(D.files).map(([n, f]) => [n, f.m]));
-    if (sig !== LAST_SIG) { LAST_SIG = sig; ingest(D); }
+    if (sig !== LAST_SIG) {
+      try { ingest(D); LAST_SIG = sig; }
+      catch (e) { meta.textContent = `couldn't render: ${e.message}`; meta.classList.add('warn'); }
+    }
   };
   s.onerror = () => { $('#readAt').textContent = 'no data.js: start flow-view from the worktree'; };
   document.head.appendChild(s);
