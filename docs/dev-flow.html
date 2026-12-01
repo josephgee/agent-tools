@@ -298,7 +298,9 @@ footer { margin-top: 12px; font-size: 13px; color: var(--muted); }
           <li class="step you"><span class="mk"></span><div><span class="who">you</span><b>Your review</b><p>Change the design, reject the slicing, reorder, or call it done. A change is an edit to this PR, amended in.</p></div></li>
           <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Record shipped</b><p>Status <code>shipped</code>, criteria ticked, backlog. Re-slice after a thread PR.</p></div></li>
         </ol>
-        <p class="back">↻ next PR, from the strategy question</p>
+        <p class="back">↻ next PR, from the strategy question<br>
+        ✕ wrong direction → abandon (your yes) → restore to the previous PR's branch → choose the builder again<br>
+        ⏸ interrupted → a fresh session re-enters at the right step, from the ledger</p>
       </div>
       <ol class="track">
         <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Feature complete → Cleanup</b><p>Every PR shipped with suite green, every criterion ticked, backlog drained. Report the branch stack. Pushing is yours; ledger settled once you say all merged.</p></div></li>
@@ -312,6 +314,13 @@ footer { margin-top: 12px; font-size: 13px; color: var(--muted); }
           <dt>Out</dt><dd>A local stack of branches, one commit per PR; the ledger <code>loop-&lt;slug&gt;.md</code>.</dd>
           <dt>Done when</dt><dd>All PRs shipped and green, all criteria ticked, backlog drained.</dd>
         </dl>
+      </div>
+      <div class="card" style="border-color: var(--ink)">
+        <h3>Rollback and resume</h3>
+        <p>Two things make both cheap: <b>each PR's branch is cut from the previous PR's branch</b>, a known-good floor; and <b>the ledger is untracked</b>, so git operations on the code never touch it.</p>
+        <p><b>Rollback a bad direction.</b> On your yes: restore the tree from the previous PR's branch, clean only the derived dirs (dry run shown first), commit the reversion. Same branch, new strategy. The attempt line is closed <code>abandoned: &lt;what entangled&gt;</code>, never deleted: the record survives the rollback that erased the code.</p>
+        <p><b>Resume after an interruption, or for a fresh context.</b> Startup <code>find</code>s the ledger and re-enters by it. It checks the plan is still <code>agreed</code> with the same criterion IDs, the excludes are intact and the tree is clean. Then it goes by PR status and the newest attempt line, never re-asking a recorded strategy or re-cutting a branch. Inside a PR, slice-tdd resumes from its committed state file's phase.</p>
+        <p class="note">Everything the loop needs is on disk, so starting a fresh session mid-plan is a normal choice, not just recovery.</p>
       </div>
       <div class="card">
         <h3>Strategy</h3>
