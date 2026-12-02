@@ -16,16 +16,16 @@
 :root{
   --bg:#f7f6f3;--panel:#fff;--ink:#1d1d1b;--muted:#6b6a66;--line:#e3e1db;
   --done:#2e7d4f;--done-bg:#e4f3ea;--now:#c98600;--now-bg:#fff3d6;
-  --fail:#b3261e;--fail-bg:#fbe6e4;--todo:#9a9893;--todo-bg:#f0efeb;--link:#2f6db3;
+  --fail:#b3261e;--fail-bg:#fbe6e4;--todo:#9a9893;--todo-bg:#f0efeb;--link:#2f6db3;--you:#c98600;--you-bg:#ffc233;
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
   --bg:#161615;--panel:#1f1f1d;--ink:#ecebe7;--muted:#9a9893;--line:#34332f;
   --done:#6cc493;--done-bg:#1d3326;--now:#ffc233;--now-bg:#3a2e10;
-  --fail:#f2877e;--fail-bg:#3d1d1a;--todo:#77756f;--todo-bg:#272724;--link:#7fb0ec;}}
+  --fail:#f2877e;--fail-bg:#3d1d1a;--todo:#77756f;--todo-bg:#272724;--link:#7fb0ec;--you:#ffc233;--you-bg:#5a4405;}}
 :root[data-theme="dark"]{
   --bg:#161615;--panel:#1f1f1d;--ink:#ecebe7;--muted:#9a9893;--line:#34332f;
   --done:#6cc493;--done-bg:#1d3326;--now:#ffc233;--now-bg:#3a2e10;
-  --fail:#f2877e;--fail-bg:#3d1d1a;--todo:#77756f;--todo-bg:#272724;--link:#7fb0ec;}
+  --fail:#f2877e;--fail-bg:#3d1d1a;--todo:#77756f;--todo-bg:#272724;--link:#7fb0ec;--you:#ffc233;--you-bg:#5a4405;}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
 header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
@@ -40,6 +40,7 @@ h2{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute
 .step{padding:6px 10px;border-radius:999px;border:1.5px solid var(--line);font-size:13px;white-space:nowrap;cursor:pointer;background:var(--todo-bg);color:var(--muted)}
 .step.done{background:var(--done-bg);border-color:var(--done);color:var(--done)}
 .step.now{background:var(--now-bg);border-color:var(--now);color:var(--ink);font-weight:600;box-shadow:0 0 0 3px color-mix(in srgb,var(--now) 25%,transparent)}
+.step.you{background:var(--you-bg);border-color:var(--you);color:var(--ink);font-weight:600}
 .step.alert{background:var(--fail-bg);border-color:var(--fail);color:var(--fail)}
 .arrow{color:var(--muted)}
 .sub{margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)}
@@ -58,6 +59,8 @@ th{color:var(--muted);font-weight:500;font-size:12px}
 .chip.done{color:var(--done);background:var(--done-bg);border-color:var(--done)}
 .chip.now{color:var(--ink);background:var(--now-bg);border-color:var(--now)}
 .chip.fail{color:var(--fail);background:var(--fail-bg);border-color:var(--fail)}
+.chip.you{color:var(--ink);background:var(--you-bg);border-color:var(--you)}
+.turn{background:var(--you-bg);border:2px solid var(--you);border-radius:8px;padding:8px 12px;margin-bottom:10px;font-weight:600}
 .chip.todo{color:var(--muted);background:var(--todo-bg);border-color:var(--line)}
 .eg{color:var(--muted);font-size:12px;margin-top:2px}
 .kv{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;font-size:13px}
@@ -156,6 +159,7 @@ function parseLedger(md){
   const prs = {};
   for (const p of subsections(s.PRs)) prs[p.nn] = {
     status:p.head, strategy:field(p.body,'Strategy'), suite:field(p.body,'Suite'),
+    report:['Review','Criteria proof','Carry-forward','Later-PR discoveries','Learned'].map(k=>[k, field(p.body,k)]).filter(([,v])=>v),
     attempts:((p.body.split(/^-\s+\*\*Attempts\*\*:.*$/m)[1]||'').split(/^-\s/m)[0].match(/^\s{2,}-\s+.+$/gm)||[]).map(l=>l.replace(/^\s+-\s+/,'')),
   };
   const criteria = {};
@@ -213,12 +217,15 @@ function prStatus(F, nn){
   if (F.handbacks.includes(nn)) return {cls:'now', label:'handed back — unread'};
   if (!l) return {cls:'todo', label:'not started'};
   if (/^shipped/.test(l.status)) return {cls:'done', label:'shipped'};
-  if (/blocked/.test(l.attempts.at(-1)||'')) return {cls:'alert', label:'blocked'};
+  const last = l.attempts.at(-1) || '';
+  if (/blocked/.test(last)) return {cls:'alert', label:'blocked'};
+  if (/—\s*handed back/.test(last))   // Suite is set at the boundary's squash, just before the PR is presented
+    return l.suite ? {cls:'you', label:'waiting for your review'} : {cls:'now', label:'at the boundary'};
   return {cls:'now', label:l.status};
 }
 function currentPR(F){
   const prs = F.plan?.prs || [];
-  return prs.find(p => prStatus(F,p.nn).cls==='now' || prStatus(F,p.nn).cls==='alert')?.nn;
+  return prs.find(p => ['now','alert','you'].includes(prStatus(F,p.nn).cls))?.nn;
 }
 function acStatus(F, id){
   const c = F.ledger?.criteria[id];
@@ -226,7 +233,7 @@ function acStatus(F, id){
   const by = (F.plan?.prs||[]).filter(p=>p.advances.includes(id));
   if (!F.plan) return {cls:'todo', label:'no plan yet'};
   if (!by.length) return {cls:'fail', label:'no PR advances it'};
-  const live = by.find(p=>['now','alert'].includes(prStatus(F,p.nn).cls));
+  const live = by.find(p=>['now','alert','you'].includes(prStatus(F,p.nn).cls));
   if (live) return prStatus(F,live.nn).cls==='alert' ? {cls:'fail', label:`blocked — PR ${live.nn}`} : {cls:'now', label:`building — PR ${live.nn}`};
   return {cls:'todo', label:`planned — PR ${by.map(p=>p.nn).join(', ')}`};
 }
@@ -285,8 +292,13 @@ function render(){
     const s = prStatus(F,p.nn);
     strip += `<span class="arrow">→</span><span class="step ${s.cls}" data-tab="${p.nn===cur?'slice':'plan'}" title="${esc(p.behavior)}">PR ${p.nn} · ${esc(p.slug)}</span>`;
   }
-  let sub = '';
+  let sub = '', turn = '';
   const S = cur && F.states[cur];
+  if (F.plan && F.plan.status !== 'agreed') turn = 'Your turn: the alignment gate on the plan';
+  else if (cur && prStatus(F,cur).cls === 'you') {
+    const suite = F.ledger.prs[cur].suite;
+    turn = `Your turn: review PR ${cur}` + (/^running/.test(suite) ? ' (full suite still running)' : /^red/.test(suite) ? ' (full suite red)' : '');
+  } else if (F.plan?.prs.length && F.plan.prs.every(p => prStatus(F,p.nn).cls === 'done')) turn = 'Your turn: every PR shipped; push the stack when ready';
   if (cur) {
     const l = F.ledger?.prs[cur];
     if (S) {
@@ -297,6 +309,8 @@ function render(){
     } else {
       sub = `<div class="sub"><div class="label">PR ${cur} · strategy <b>${esc(l?.strategy||'?')}</b> · ${esc(prStatus(F,cur).label)}${F.ledger?.mtime?` · ledger last written <b>${ago(F.ledger.mtime)}</b>`:''}</div>
         <div class="eg">${F.handbacks.includes(cur)?'A report is waiting: the host copies it into the ledger next.':
+          prStatus(F,cur).cls==='you'?'Squashed and presented. Approve, edit, reslice or stop in the session.':
+          /boundary/.test(prStatus(F,cur).label)?'Handed back: the host is checking, reviewing and squashing.':
           ['direct','hand','navigator'].includes(l?.strategy)?'No slice-tdd state for this strategy — progress lives in git.':'No slice-tdd state file yet.'}</div></div>`;
     }
   }
@@ -314,7 +328,7 @@ function render(){
   const tabBar = `<div class="tabs">${tabs.map(([k,l])=>`<button class="tab ${k===tab?'on':''}" data-tab="${k}">${l}${k===defaultTab?'<span class="dot" title="where the files say you are"></span>':''}</button>`).join('')}</div>`;
 
   const banner = WARN.length ? `<div class="banner">Couldn't read ${WARN.map(w=>`<code>${esc(w)}</code>`).join(', ')}. Its format may have changed: update the parsers in <code>flow-view.html</code>.</div>` : '';
-  app.innerHTML = `${banner}<div class="card"><div class="strip">${strip}</div>${sub}${summary}</div>${tabBar}<div id="pane">${pane(F,tab,cur)}</div>`;
+  app.innerHTML = `${banner}<div class="card">${turn?`<div class="turn">${esc(turn)}</div>`:''}<div class="strip">${strip}</div>${sub}${summary}</div>${tabBar}<div id="pane">${pane(F,tab,cur)}</div>`;
   app.querySelectorAll('[data-tab]').forEach(el=>el.onclick=()=>{TAB=el.dataset.tab; render();});
 }
 
@@ -360,6 +374,12 @@ function pane(F, tab, cur){
       ${S.rows.map(r=>`<tr><td>${inline(r.behavior)}</td><td class="hide-sm">${inline(r.human)}</td><td class="hide-sm">${r.agent?inline(r.agent):'<span class="muted">human only — Stop 6</span>'}</td>
         <td><span class="chip ${rowStatus(r.status)}">${esc(r.status||'—')}</span></td></tr>`).join('')}</table></div>`;
     else if (S) h += `<div class="card muted">${S.mode==='internal'?'internal mode: no acceptance tests.':'Acceptance tests not written yet (ACCEPT).'}</div>`;
+    const l = F.ledger?.prs[cur];
+    if (!S && l) h += `<div class="card"><h2>From the hand-back</h2><dl class="kv">
+      <dt>Status</dt><dd><span class="chip ${prStatus(F,cur).cls==='alert'?'fail':prStatus(F,cur).cls}">${esc(prStatus(F,cur).label)}</span></dd>
+      ${l.suite?`<dt>Suite</dt><dd>${inline(l.suite)}</dd>`:''}
+      <dt>Attempts</dt><dd>${l.attempts.map(inline).join('<br>')}</dd>
+      ${l.report.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${inline(v)}</dd>`).join('')}</dl></div>`;
     return h;
   }
   if (tab==='net') {
