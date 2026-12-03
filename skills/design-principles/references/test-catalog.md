@@ -67,6 +67,11 @@ itself a design smell.
   perform the one action under test, check the outcome. When those blur together, a reader has
   to disentangle setup from assertion to see what is actually being proven. (Also met by
   Given/When/Then and Arrange/Act/Assert — the same shape under other names.)
-- **Setup duplication** — setup copy-pasted across many tests is the same *Duplicate Code*
-  smell as in production; consolidate it into fixtures/builders, but not so aggressively that
-  a reader can no longer see what a given test depends on.
+- **Heavy setup** — setup that is long or copied across many tests. First ask why the unit
+  needs that much world: usually it is *Complex test setup* (design catalog), a production
+  design problem, as with the mock smell. A base class or helper hides it without fixing it.
+  Setup that is merely repeated is *Duplicate Code*: pull it into a builder, but keep each
+  test's own dependencies visible in the test.
+- **General Fixture** (Meszaros, *xUnit Test Patterns*) — one setup builds everything for every
+  test: each uses part of it, the tests are coupled through it, and shared state breaks
+  *Independent*.
