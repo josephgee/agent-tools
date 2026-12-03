@@ -65,6 +65,7 @@ adapters, the dependency rule). That is a known gap, not an omission to work aro
 - *Inappropriate Intimacy* — two classes reaching into each other's internals rather than communicating through a clean interface.
 - *Message Chains* — `a.getB().getC().getD()` — a client navigating deep into an object graph it shouldn't need to know about.
 - *Middle Man* — a class whose methods mostly just delegate to another class, adding no value of its own.
+- *Complex test setup* — a unit that constructs or reaches for heavy collaborators itself (a database, the network, global state) or holds unrelated responsibilities, so any test must build far more world than the behavior it checks. Visible in the production code before any test exists; traces to Dependency Inversion or Single Responsibility. **Descriptive name, not canonical** — not Fowler's.
 
 ## When a unit feels too big
 
@@ -185,7 +186,6 @@ the qualities a good design option preserves and a poor one erodes.
 - **Rigidity** — every change forces a cascade of other changes elsewhere in the system.
 - **Fragility** — changes break things in places conceptually unrelated to the change.
 - **Immobility** — code that could be reused is too entangled with its current context to extract.
-- **Complex test setup** — a test must build far more world than the behavior it checks: heavy services, a database, global state, or unrelated state just to reach one branch. **Descriptive name, not canonical.**
 - **Viscosity** — the easy-but-wrong way to make a change is less effort than the proper way, so hacks accumulate.
 - **Needless Complexity** — machinery in place for problems the system doesn't actually have.
 - **Needless Repetition** — copy-paste standing in for a shared abstraction that was never made.
@@ -196,9 +196,8 @@ the qualities a good design option preserves and a poor one erodes.
 Martin's rot symptoms are the observable *effects* of violating design principles —
 Rigidity and Fragility often trace back to a Single Responsibility or Dependency Inversion
 violation, Immobility to Interface Segregation, Viscosity to any of them ignored under time
-pressure, Complex test setup to Dependency Inversion (the unit builds its concretions instead
-of accepting collaborators) or Single Responsibility (unrelated responsibilities in one unit).
-When you have a smell and want to name the principle behind it — to decide what the fix (or the better design option) should actually be, rather than reaching for the first
+pressure. When you have a smell and want to name the principle behind it — to decide what
+the fix (or the better design option) should actually be, rather than reaching for the first
 abstraction that comes to mind — see [principles.md](principles.md).
 
 **Check the altitude before settling on a cause.** A rot symptom at system scale often has its

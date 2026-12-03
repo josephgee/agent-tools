@@ -37,7 +37,8 @@ go red?** Answer it directly:
    with `git checkout -- <path>`. Each perturbation must turn a test red.
 
 If `backfill-tests` already ran on this target, its "what isn't pinned" list names gaps left on
-purpose. Don't probe those; carry them into the report's `Unpinned`.
+purpose. Don't probe those; carry them into the report's `Unpinned`. Its Findings name seams the
+tests found hard to reach: offer each to the user as candidate scope; never add one unasked.
 
 Then:
 

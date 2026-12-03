@@ -74,4 +74,4 @@ itself a design smell.
   test's own dependencies visible in the test.
 - **General Fixture** (Meszaros, *xUnit Test Patterns*) — one setup builds everything for every
   test: each uses part of it, the tests are coupled through it, and shared state breaks
-  *Independent*.
+  *Independent*. Often what heavy setup looks like once consolidated: ask its question first.

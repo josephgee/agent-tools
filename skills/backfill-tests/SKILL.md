@@ -54,8 +54,9 @@ unchanged — cries of wolf during exactly the change the net was built for.
 Use real objects wherever practical. Reach for a mock only at a genuine system boundary — network,
 database, filesystem, clock, third-party service — or when the real collaborator is too slow for
 the suite to run often, and mock it *at* that boundary, never inside your own logic. If the
-function can't be tested without mocking its internals, that is a finding: it names the seam the
-coming refactor should address. Record it and write the simplest test you can manage.
+function can't be tested without mocking its internals, or without building far more world than
+the behavior needs (global state, a connection it constructs itself), that is a finding: it names
+the seam the coming refactor should address. Record it and write the simplest test you can manage.
 
 ## Setup
 
