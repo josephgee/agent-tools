@@ -253,6 +253,18 @@ function stage(F){
   return 'build';
 }
 
+// Before a PR's code starts, the host waits for the previous PR's suite run, then lays this PR's
+// net. Neither writes a slice-tdd file, so derive them from the ledger and the plan.
+function waiting(F, nn){
+  const prs = F.plan?.prs || [], i = prs.findIndex(p => p.nn === nn);
+  const prev = i > 0 ? F.ledger?.prs[prs[i-1].nn]?.suite : '';
+  if (/^running/.test(prev||'')) return `Waiting for PR ${prs[i-1].nn}'s full suite run: no code starts until it reads 0.`;
+  const owned = (prs[i]?.net || '').match(/R\d+/g) || [];
+  const laid = new Set((F.ledger?.net || []).map(r => r.id));
+  const todo = owned.filter(id => !laid.has(id));
+  if (todo.length) return `Laying the regression net: ${todo.join(', ')} not laid yet. Each is proven red before any code.`;
+  return '';
+}
 function ago(t){
   if (!t) return '';
   const m = Math.round((Date.now()-t)/60000);
@@ -313,7 +325,7 @@ function render(){
         <div class="eg">${F.handbacks.includes(cur)?'A report is waiting: the host copies it into the ledger next.':
           prStatus(F,cur).cls==='you'?'Squashed and presented. Approve, edit, reslice or stop in the session.':
           /boundary/.test(prStatus(F,cur).label)?'Handed back: the host is checking, reviewing and squashing.':
-          ['direct','hand','navigator'].includes(l?.strategy)?'No slice-tdd state for this strategy — progress lives in git.':'No slice-tdd state file yet.'}</div></div>`;
+          waiting(F,cur) || (['direct','hand','navigator'].includes(l?.strategy?.split(/\s/)[0])?'No slice-tdd state for this strategy — progress lives in git.':'No slice-tdd state file yet: the host is handing off.')}</div></div>`;
     }
   }
 
