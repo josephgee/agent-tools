@@ -76,6 +76,7 @@ code{font-family:ui-monospace,monospace;font-size:12px;background:var(--todo-bg)
 .summary{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin-top:8px}
 .bar{display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--todo-bg);width:180px;align-self:center}
 .bar i{display:block}
+.banner.drift{background:var(--now-bg);color:var(--ink);border-color:var(--now)}
 .banner{background:var(--fail-bg);color:var(--fail);border:1px solid var(--fail);border-radius:8px;padding:8px 12px;margin-bottom:14px;font-size:13px}
 .empty{padding:40px;text-align:center;color:var(--muted)}
 @media (max-width:640px){.hide-sm{display:none}}
@@ -267,7 +268,7 @@ function netStatus(F, r){ // r: merged entry
 }
 
 // ---------- render ----------
-let MTIMES = {}, FEATURES = [], SEL = 0, SEL_SLUG = null, TAB = null, WARN = [];
+let MTIMES = {}, FEATURES = [], SEL = 0, SEL_SLUG = null, TAB = null, WARN = [], DRIFT = [];
 const $ = s => document.querySelector(s);
 
 function render(){
@@ -328,7 +329,8 @@ function render(){
   const tabBar = `<div class="tabs">${tabs.map(([k,l])=>`<button class="tab ${k===tab?'on':''}" data-tab="${k}">${l}${k===defaultTab?'<span class="dot" title="where the files say you are"></span>':''}</button>`).join('')}</div>`;
 
   const banner = WARN.length ? `<div class="banner">Couldn't read ${WARN.map(w=>`<code>${esc(w)}</code>`).join(', ')}. Its format may have changed: update the parsers in <code>flow-view.html</code>.</div>` : '';
-  app.innerHTML = `${banner}<div class="card">${turn?`<div class="turn">${esc(turn)}</div>`:''}<div class="strip">${strip}</div>${sub}${summary}</div>${tabBar}<div id="pane">${pane(F,tab,cur)}</div>`;
+  const drift = DRIFT.length ? `<div class="banner drift"><b>Out of sync with disk</b> (logged to <code>drift.log</code> beside this page):${DRIFT.map(d=>`<div><code>${esc(d)}</code></div>`).join('')}</div>` : '';
+  app.innerHTML = `${banner}${drift}<div class="card">${turn?`<div class="turn">${esc(turn)}</div>`:''}<div class="strip">${strip}</div>${sub}${summary}</div>${tabBar}<div id="pane">${pane(F,tab,cur)}</div>`;
   app.querySelectorAll('[data-tab]').forEach(el=>el.onclick=()=>{TAB=el.dataset.tab; render();});
 }
 
@@ -408,7 +410,7 @@ function pane(F, tab, cur){
 
 // ---------- loading ----------
 // ./flow-view rewrites data.js beside this page every few seconds:
-// window.FLOW_DATA = {t: <unix s>, worktree, plans, files: {name: {m: <mtime ms>, b: <base64>}}}
+// window.FLOW_DATA = {t: <unix s>, worktree, plans, drift: [line], files: {name: {m: <mtime ms>, b: <base64>}}}
 let WT = '', LAST_SIG = null;
 const decode = b => new TextDecoder().decode(Uint8Array.from(atob(b), c => c.charCodeAt(0)));
 function unreadable(name, x){ // a file that exists but parsed to nothing: the format moved
@@ -448,7 +450,8 @@ function poll(){
     const meta = $('#readAt');
     meta.textContent = stale ? `flow-view stopped ${ago(D.t * 1000)}: rerun it` : `live · ${D.plans}`;
     meta.classList.toggle('warn', stale);
-    const sig = JSON.stringify(Object.entries(D.files).map(([n, f]) => [n, f.m]));
+    DRIFT = D.drift || [];
+    const sig = JSON.stringify([DRIFT, Object.entries(D.files).map(([n, f]) => [n, f.m])]);
     if (sig !== LAST_SIG) {
       try { ingest(D); LAST_SIG = sig; }
       catch (e) { meta.textContent = `couldn't render: ${e.message}`; meta.classList.add('warn'); }

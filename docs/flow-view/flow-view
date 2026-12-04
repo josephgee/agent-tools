@@ -14,16 +14,51 @@
 set -euo pipefail
 
 interval="${FLOW_VIEW_INTERVAL:-3}"
-jstr() { local s="${1//\\/\\\\}"; printf '%s' "${s//\"/\\\"}"; }   # escape for a JS string
+jstr() { local s="${1//[[:cntrl:]]/}"; s="${s//\\/\\\\}"; printf '%s' "${s//\"/\\\"}"; }   # JS string: control chars dropped
+
+# ---- drift: a claim in the plan files that disk already contradicts, one line each
+drift_now() {
+  local f nn dir s r
+  for f in "$top/$plans"/loop-*.md; do
+    [ -f "$f" ] || continue
+    # Suite: the ledger still says running, but the run's status file exists
+    while IFS=$'\t' read -r nn dir; do
+      [ -n "$dir" ] && [ -f "$dir/status" ] || continue
+      s="$(tr -d '[:space:]' < "$dir/status" 2>/dev/null)"
+      [ -n "$s" ] || continue                               # mid-write: read it next tick
+      case "$s" in 0) r=green ;; stopped) r=stopped ;; *) r="red (exit $s)" ;; esac
+      printf '%s PR %s: Suite says running, but the run finished %s at %s\n' \
+        "$(basename "$f")" "$nn" "$r" "$(date -r "$dir/status" '+%F %H:%M')"
+    done < <(awk '{ sub(/\r$/, "") } /^###[ \t]+[0-9]+/ { nn = $2 }
+      /^[ \t]*-[ \t]+\*\*Suite\*\*:[ \t]*running:/ {
+        sub(/^[ \t]*-[ \t]+\*\*Suite\*\*:[ \t]*running:[ \t]*/, ""); sub(/[ \t\r]+$/, ""); print nn "\t" $0 }' "$f")
+  done
+}
+
+# Append each drift line to drift.log when it appears and again when it clears; the gap between
+# the two is how long the files lagged.
+log_drift() {
+  local now="$1" stamp
+  stamp="$(date '+%F %T')"
+  comm -13 <(sort "$out/drift.now" 2>/dev/null) <(printf '%s' "$now" | sort) | sed "s/^/$stamp drift:   /" >> "$out/drift.log"
+  comm -23 <(sort "$out/drift.now" 2>/dev/null) <(printf '%s' "$now" | sort) | sed "s/^/$stamp cleared: /" >> "$out/drift.log"
+  printf '%s' "$now" > "$out/drift.now"
+}
 
 # ---- the background loop: re-exec'd by the launcher below as `flow-view __loop top plans out`
 if [ "${1:-}" = "__loop" ]; then
   top="$2" plans="$3" out="$4"
   echo $$ > "$out/pid"                                      # claim the worktree; an older loop sees this and exits
   while [ -d "$top/$plans" ] && [ "$(cat "$out/pid" 2>/dev/null)" = "$$" ]; do
+    drift="$(drift_now)" || drift=""
+    [ -n "$drift" ] && drift="$drift"$'\n'
+    log_drift "$drift" 2>/dev/null || true
     {
-      printf 'window.FLOW_DATA={"t":%s,"worktree":"%s","plans":"%s","files":{' \
+      printf 'window.FLOW_DATA={"t":%s,"worktree":"%s","plans":"%s","drift":[' \
         "$(date +%s)" "$(jstr "$(basename "$top")")" "$(jstr "$plans")"
+      sep=""
+      while IFS= read -r line; do [ -n "$line" ] || continue; printf '%s"%s"' "$sep" "$(jstr "$line")"; sep=","; done <<< "${drift%$'\n'}"
+      printf '],"files":{'
       sep=""
       for f in "$top/$plans"/{spec,slices,loop,slice-tdd,handback}-*.md; do
         [ -f "$f" ] || continue

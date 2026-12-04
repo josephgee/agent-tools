@@ -20,6 +20,11 @@ The page and its `data.js` live in the worktree's git dir (`.git/worktrees/<name
 nothing is ever committed and `git worktree remove` cleans them up. Needs only `bash`, `git`,
 `date`, `base64` and `nohup`.
 
+Each refresh also checks the files against disk: a ledger **Suite** still `running` once the run's
+`status` file exists. A mismatch shows as a banner and is appended to `drift.log` beside the page,
+once when it appears and once when it clears, so the log shows how long the files lagged. To report
+drift, say so and point an agent at that log.
+
 The page parses the spec, plan, ledger and slice-tdd state formats. If one of those changes and the
 page can't read a file, it shows a banner naming it: update the parsers in
 `flow-view.html`. `../dev-flow.html` is the static map of the same flow.
