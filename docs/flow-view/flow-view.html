@@ -246,9 +246,10 @@ function rowStatus(s){
   return 'now';
 }
 const specDone = F => /^(signed|adopted)/.test(F.spec?.status || '');
+const planAgreed = F => /^agreed\b/.test(F.plan?.status || '');   // agents annotate it: "agreed (re-agreed …)"
 function stage(F){
   if (!F.plan) return specDone(F) ? 'plan' : 'spec';
-  if (F.plan.status!=='agreed') return 'plan';
+  if (!planAgreed(F)) return 'plan';
   return 'build';
 }
 
@@ -286,16 +287,16 @@ function render(){
 
   // journey strip
   const specCls = !F.spec ? (F.plan ? 'todo' : 'now') : specDone(F) ? 'done' : 'now';
-  const planCls = !F.plan ? 'todo' : F.plan.status==='agreed' ? 'done' : 'now';
+  const planCls = !F.plan ? 'todo' : planAgreed(F) ? 'done' : 'now';
   let strip = `<span class="step ${specCls}" data-tab="spec">Spec${F.spec?'':' (none)'}</span><span class="arrow">→</span>
-    <span class="step ${planCls}" data-tab="plan">Plan${F.plan&&F.plan.status!=='agreed'?' · alignment gate':''}</span>`;
+    <span class="step ${planCls}" data-tab="plan">Plan${F.plan&&!planAgreed(F)?' · alignment gate':''}</span>`;
   for (const p of F.plan?.prs||[]) {
     const s = prStatus(F,p.nn);
     strip += `<span class="arrow">→</span><span class="step ${s.cls}" data-tab="${p.nn===cur?'slice':'plan'}" title="${esc(p.behavior)}">PR ${p.nn} · ${esc(p.slug)}</span>`;
   }
   let sub = '', turn = '';
   const S = cur && F.states[cur];
-  if (F.plan && F.plan.status !== 'agreed') turn = 'Your turn: the alignment gate on the plan';
+  if (F.plan && !planAgreed(F)) turn = 'Your turn: the alignment gate on the plan';
   else if (cur && prStatus(F,cur).cls === 'you') {
     const suite = F.ledger.prs[cur].suite;
     turn = `Your turn: review PR ${cur}` + (/^running/.test(suite) ? ' (full suite still running)' : /^red/.test(suite) ? ' (full suite red)' : '');
