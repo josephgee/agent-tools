@@ -20,11 +20,15 @@ The page and its `data.js` live in the worktree's git dir (`.git/worktrees/<name
 nothing is ever committed and `git worktree remove` cleans them up. Needs only `bash`, `git`,
 `date`, `base64` and `nohup`.
 
-Each refresh also checks the files against disk: a ledger **Suite** still `running` once the run's
-`status` file exists. A mismatch shows as a banner and is appended to `drift.log` beside the page,
-once when it appears and once when it clears, so the log shows how long the files lagged. To report
-drift, say so and point an agent at that log.
+**Where each PR stands comes from git, not from the files.** Agents annotate the ledger and write
+it late, so the page takes each PR's status from what the step itself leaves: its branch
+(`<feature-slug>/NN-…`), its commits (the last `slice-tdd:` one gives the phase), the remote, a
+suite run's `status` file (the boundary starts one right after the squash), whether a state file or
+hand-back report exists, and net proofs (literal paths in `info/exclude` that exist untracked in
+this worktree). Merged means every commit's patch is on `origin/<base>`, so GitHub squash-merges
+count. `flow-status` computes it; run it alone for the same verdicts as text. The plan supplies only
+the PR list; criteria ticks and the ledger tab still read the ledger.
 
-The page parses the spec, plan, ledger and slice-tdd state formats. If one of those changes and the
+The page parses the spec, plan, ledger and slice-tdd state formats for their content. If one of those changes and the
 page can't read a file, it shows a banner naming it: update the parsers in
 `flow-view.html`. `../dev-flow.html` is the static map of the same flow.

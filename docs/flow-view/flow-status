@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# flow-status — where each PR of a sliced feature stands, from what the actions themselves leave
+# behind: branches, commits, the remote, suite status files, and excluded files in this worktree.
+# The plan supplies only the PR list (written once, at the gate); no ledger or state-file field
+# is read. Read-only.
+#
+#   flow-status [--tsv] [plans-dir]
+#
+# plans-dir: relative to the worktree root; default whichever of plans/, docs/plans/, .plans/
+# exists. --tsv prints machine lines for flow-view instead of the human report:
+#   meta  <base> <current-branch>
+#   pr    <slug> <NN> <branch> <code> <phase> <remote> <own> <ts> <subject> <state> <handback> <suite> <suite-ts>
+#   proof <ts> <path>
+# code: none | cut | building | squashed | approved | merged. remote: none | sync | differs.
+# suite: none | running | green | red:<status> | dead.
+set -uo pipefail
+
+tsv=0; [ "${1:-}" = "--tsv" ] && { tsv=1; shift; }
+top="$(git rev-parse --show-toplevel)" || exit 1
+cd "$top"
+plans="${1:-}"
+if [ -z "$plans" ]; then for d in plans docs/plans .plans; do [ -d "$d" ] && { plans="$d"; break; }; done; fi
+[ -n "$plans" ] && [ -d "$plans" ] || { echo "flow-status: no plans dir" >&2; exit 1; }
+
+base="$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')"
+[ -n "$base" ] || for b in main master; do git rev-parse -q --verify "refs/heads/$b" >/dev/null && { base=$b; break; }; done
+[ -n "$base" ] || { echo "flow-status: no base branch" >&2; exit 1; }
+obase="$(git rev-parse -q --verify "refs/remotes/origin/$base" >/dev/null && echo "origin/$base")"
+upstream="${obase:-$base}"                                  # what "merged" is checked against
+here="$(git branch --show-current 2>/dev/null)"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/slice-suite"
+# the suite dir is <repo-dir-name>-<feature-slug>-<NN>; in a linked worktree the repo dir is ambiguous
+repodirs="$(basename "$top");$(basename "$(cd "$(git rev-parse --git-common-dir)/.." && pwd)")"
+clean() { tr -d '\n' | tr '\t' ' '; }
+
+out=()
+emit() { local IFS=$'\t'; out+=("$*"); }
+emit meta "$base" "$here"
+
+for plan in "$plans"/slices-*.md; do
+  [ -f "$plan" ] || continue
+  slug="$(basename "$plan" .md)"; slug="${slug#slices-}"
+  prs="$(sed -n 's/^###[[:space:]]\{1,\}\([0-9][0-9]*\)[[:space:]]\{1,\}[—-][[:space:]]\{1,\}\([^[:space:]]*\).*/\1 \2/p' "$plan")"
+  prev="$base"
+  while read -r nn prslug; do
+    [ -n "$nn" ] || continue
+    br="$(git for-each-ref --format='%(refname:short)' "refs/heads/$slug/$nn-*" | head -1)"
+    [ -n "$br" ] || br="$(git for-each-ref --format='%(refname:short)' refs/heads | grep -m1 "/$nn-$prslug\$")"
+    st=""; [ -f "$plans/slice-tdd-$slug-$nn.md" ] && st=1 || st=0
+    hb=""; [ -f "$plans/handback-$slug-$nn.md" ] && hb=1 || hb=0
+    suite=none; sts=0
+    IFS=';' read -ra rds <<< "$repodirs"
+    for rd in "${rds[@]}"; do
+      d="$cache/$rd-$slug-$nn"; [ -d "$d" ] || continue
+      if [ -f "$d/status" ]; then
+        s="$(tr -d '[:space:]' < "$d/status")"; sts="$(date -r "$d/status" +%s)"
+        [ -z "$s" ] && suite=running || { [ "$s" = 0 ] && suite=green || suite="red:$s"; }
+      elif p="$(cat "$d/pid" 2>/dev/null)" && ps -p "$p" -o args= 2>/dev/null | grep -qF "$d/run.sh"; then
+        suite=running; sts="$(date -r "$d/pid" +%s)"
+      else suite=dead; fi
+      break
+    done
+    if [ -z "$br" ]; then emit pr "$slug" "$nn" "" none "" none 0 0 "" "$st" "$hb" "$suite" "$sts"; continue; fi
+
+    # own commits: on this branch, not on the previous PR's branch, not in base (rebases bring base along)
+    own="$(git rev-list --count --no-merges "$br" "^$prev" "^$base" ${obase:+"^$obase"} 2>/dev/null || echo 0)"
+    mine="$(git cherry "$upstream" "$br" "$prev" 2>/dev/null)"   # this PR's commits; '-' = patch already upstream
+    pushed="$(git rev-parse -q --verify "refs/remotes/origin/$br" 2>/dev/null)"
+    phase="$(git log --no-merges --format=%s "$br" "^$prev" "^$base" ${obase:+"^$obase"} 2>/dev/null |
+      sed -n 's/^slice-tdd: \([a-z]*\).*/\1/p' | head -1)"
+    next=""; nxt="$(awk -v n="$nn" 'f{print $1; exit} $1==n{f=1}' <<< "$prs")"
+    [ -n "$nxt" ] && next="$(git for-each-ref --format='%(refname:short)' "refs/heads/$slug/$nxt-*" | head -1)"
+
+    if { [ -n "$mine" ] && ! grep -q '^+' <<< "$mine"; } || { [ "$own" = 0 ] && [ -z "$mine" ] && [ -n "$pushed" ]; }; then
+      code=merged                                           # every patch upstream (merge or squash-merge), or pushed and now empty
+    elif [ "$own" = 0 ]; then code=cut
+    elif [ -n "$next" ]; then code=approved                 # the next branch is cut only after approval
+    elif [ "$suite" != none ]; then code=squashed           # the boundary starts the suite run after the squash
+    else code=building; fi
+
+    if [ -z "$pushed" ]; then remote=none
+    elif [ "$pushed" = "$(git rev-parse "$br")" ]; then remote=sync
+    else remote=differs; fi
+    last="$(git log -1 --format='%ct %s' "$br")"
+    emit pr "$slug" "$nn" "$br" "$code" "$phase" "$remote" "$own" "${last%% *}" "$(clean <<< "${last#* }")" "$st" "$hb" "$suite" "$sts"
+    prev="$br"
+  done <<< "$prs"
+done
+
+# Net proofs: literal paths in info/exclude (shared by every worktree) that exist, untracked, in
+# this one. Patterns are left out: the suite run excludes its own output by pattern.
+while IFS= read -r line; do
+  case "$line" in ''|'#'*|'!'*|*[*?[]*|*/) continue ;; esac
+  f="${line#/}"
+  [ -f "$f" ] || continue
+  case "$f" in "$plans"/*) continue ;; esac
+  git ls-files --error-unmatch -- "$f" >/dev/null 2>&1 && continue   # tracked: kept, not a loose proof
+  emit proof "$(date -r "$f" +%s)" "$f"
+done < "$(git rev-parse --git-path info/exclude)"
+
+if [ $tsv = 1 ]; then printf '%s\n' "${out[@]}"; exit 0; fi
+
+# ---- the human report
+ago() { local s=$(( $(date +%s) - $1 )); [ $s -lt 3600 ] && echo "$((s/60))m ago" && return
+        [ $s -lt 86400 ] && echo "$((s/3600))h ago" || echo "$((s/86400))d ago"; }
+says() { case "$1" in none) echo "not started" ;; cut) echo "branch cut, no commits" ;; building) echo building ;;
+  squashed) echo "squashed: at the boundary / your review" ;; approved) echo "approved (next branch cut)" ;;
+  merged) echo "merged into $upstream" ;; esac; }
+cur=""
+for l in "${out[@]}"; do
+  IFS=$'\x1f' read -r kind a b c d e f g h i j k m n <<< "${l//$'\t'/$'\x1f'}"   # tab is IFS whitespace: empty fields would collapse
+  case "$kind" in
+    meta) echo "base $a · on ${b:-detached HEAD}" ;;
+    pr)
+      [ "$a" != "$cur" ] && { echo "== $a"; cur="$a"; }
+      s="$(says "$d")"; [ "$d" = building ] && s+="${e:+ — last slice-tdd commit: $e} ($g commits)"
+      printf '   %s %-3s %s\n' "$([ -n "$c" ] && [ "$c" = "$here" ] && echo '*' || echo ' ')" "$b" "${c:-(no branch)}"
+      x="$s"
+      [ -n "$c" ] && x+=" · $([ "$f" = none ] && echo 'not pushed' || echo "pushed, $f") · last: \"$i\" $(ago "$h")"
+      [ "$j" = 1 ] && x+=" · slice-tdd state file"
+      [ "$k" = 1 ] && x+=" · hand-back report waiting"
+      [ "$m" != none ] && x+=" · suite $m$([ "$n" != 0 ] && echo " $(ago "$n")")"
+      echo "          $x" ;;
+    proof) [ -z "${proofs:-}" ] && { echo "== net proofs in this worktree"; proofs=1; }
+      echo "   $b  (written $(ago "$a"))" ;;
+  esac
+done
+[ -n "${proofs:-}" ] || echo "== net proofs in this worktree: none"
