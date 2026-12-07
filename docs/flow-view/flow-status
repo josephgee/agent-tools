@@ -41,11 +41,21 @@ for plan in "$plans"/slices-*.md; do
   [ -f "$plan" ] || continue
   slug="$(basename "$plan" .md)"; slug="${slug#slices-}"
   prs="$(sed -n 's/^###[[:space:]]\{1,\}\([0-9][0-9]*\)[[:space:]]\{1,\}[—-][[:space:]]\{1,\}\([^[:space:]]*\).*/\1 \2/p' "$plan")"
-  prev="$base"
+  # Resolve every PR's branch first: the previous and the next PR's branches are part of each verdict.
+  # slice-loop names them <feature-slug>/NN-<pr-slug>, but the prefix may differ from the plan's slug
+  # and a reorder may leave the old NN in the name, so fall back to the PR's slug.
+  heads="$(git for-each-ref --format='%(refname:short)' refs/heads)"
+  nns=(); brs=()
   while read -r nn prslug; do
     [ -n "$nn" ] || continue
-    br="$(git for-each-ref --format='%(refname:short)' "refs/heads/$slug/$nn-*" | head -1)"
-    [ -n "$br" ] || br="$(git for-each-ref --format='%(refname:short)' refs/heads | grep -m1 "/$nn-$prslug\$")"
+    br="$(grep -m1 -F -e "$slug/$nn-" <<< "$heads" | grep -m1 "^$slug/$nn-")"
+    [ -n "$br" ] || br="$(grep -m1 -e "/$nn-$prslug\$" <<< "$heads")"
+    [ -n "$br" ] || br="$(grep -m1 -e "/[0-9][0-9]*-$prslug\$" <<< "$heads")"
+    nns+=("$nn"); brs+=("$br")
+  done <<< "$prs"
+  prev="$base"
+  for i in "${!nns[@]}"; do
+    nn="${nns[$i]}"; br="${brs[$i]}"; next="${brs[$((i+1))]:-}"
     st=""; [ -f "$plans/slice-tdd-$slug-$nn.md" ] && st=1 || st=0
     hb=""; [ -f "$plans/handback-$slug-$nn.md" ] && hb=1 || hb=0
     suite=none; sts=0
@@ -68,14 +78,14 @@ for plan in "$plans"/slices-*.md; do
     pushed="$(git rev-parse -q --verify "refs/remotes/origin/$br" 2>/dev/null)"
     phase="$(git log --no-merges --format=%s "$br" "^$prev" "^$base" ${obase:+"^$obase"} 2>/dev/null |
       sed -n 's/^slice-tdd: \([a-z]*\).*/\1/p' | head -1)"
-    next=""; nxt="$(awk -v n="$nn" 'f{print $1; exit} $1==n{f=1}' <<< "$prs")"
-    [ -n "$nxt" ] && next="$(git for-each-ref --format='%(refname:short)' "refs/heads/$slug/$nxt-*" | head -1)"
+    # the boundary squashes with `reset --soft <previous-pr-branch>`, by name; a discard resets to a sha
+    squash="$(git reflog show --format=%gs "refs/heads/$br" 2>/dev/null | grep -m1 -Fx "reset: moving to $prev")"
 
     if { [ -n "$mine" ] && ! grep -q '^+' <<< "$mine"; } || { [ "$own" = 0 ] && [ -z "$mine" ] && [ -n "$pushed" ]; }; then
       code=merged                                           # every patch upstream (merge or squash-merge), or pushed and now empty
     elif [ "$own" = 0 ]; then code=cut
     elif [ -n "$next" ]; then code=approved                 # the next branch is cut only after approval
-    elif [ "$suite" != none ]; then code=squashed           # the boundary starts the suite run after the squash
+    elif [ -n "$squash" ] || [ "$suite" != none ]; then code=squashed   # review fixes may follow the squash
     else code=building; fi
 
     if [ -z "$pushed" ]; then remote=none
@@ -84,7 +94,7 @@ for plan in "$plans"/slices-*.md; do
     last="$(git log -1 --format='%ct %s' "$br")"
     emit pr "$slug" "$nn" "$br" "$code" "$phase" "$remote" "$own" "${last%% *}" "$(clean <<< "${last#* }")" "$st" "$hb" "$suite" "$sts"
     prev="$br"
-  done <<< "$prs"
+  done
 done
 
 # Net proofs: literal paths in info/exclude (shared by every worktree) that exist, untracked, in
