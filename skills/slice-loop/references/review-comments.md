@@ -1,7 +1,7 @@
 # Review comments on a shipped PR
 
 Read when the user brings review comments on a PR the ledger shows `shipped`, usually from the
-hosted PR after they pushed the stack. A comment's fix is a change after the boundary, which is
+PR it opened on GitHub. A comment's fix is a change after the boundary, which is
 exactly where a regression slips through. In the incident behind this file, a reviewer's comment
 moved a check into a shared hook, nothing re-checked it, and a page outside the hook's provider
 broke in production. So every step below runs for every comment, however small the fix looks.
@@ -37,5 +37,5 @@ Set `top=$(git rev-parse --show-toplevel)` in the same call as each command.
    branch once the first reads `0`: it is the only check that the later PRs still hold.
 9. **Record it in the ledger**, under the PR's entry: a `Review changes` line per comment, with
    the comment in one line, what changed, the new net entries or `none`, and the run's result.
-   Say what to push: `<NN-branch>` as new commits, and every restacked later branch, which needs
-   a force push. Pushing is the user's call.
+   If the PR field reads `#<number>` or `branch only`, push `<NN-branch>` — new commits, no force needed. Every
+   restacked later branch that is on the remote needs a force push: name them and ask.

@@ -121,8 +121,11 @@ call as each command below.
 2. Show the user the failure and the fix you propose. On approval, with the repo clean, switch
    to the shipped branch, make the fix **uncommitted**, and run the full suite in the foreground
    until it is green. Then fold it into the shipped commit:
-   `git -C "$top" add -A && git -C "$top" commit --amend --no-edit`. On a resume, a dirty tree on
-   the shipped branch means this step is unfinished; a clean one means it is done.
+   `git -C "$top" add -A && git -C "$top" commit --amend --no-edit` — unless its **PR** field
+   reads `#<number>`: then commit it as a new commit, `-m "Fix <failing tests>"`, and push the
+   branch, since amending would need a force push. On a resume, a dirty tree on the shipped branch
+   means this step is unfinished; a clean one means it is done once, for a `#<number>` PR,
+   `git -C "$top" status -sb` shows the branch not ahead of its upstream — push if it is.
 3. If the next PR's branch is cut and `git -C "$top" merge-base --is-ancestor <shipped-branch>
    <next-pr-branch>` fails, carry it over:
 

@@ -44,7 +44,9 @@ Then re-enter [Running a PR](../SKILL.md#running-a-pr) by the ledger:
   - `<strategy> — handed back` → **step 4, the boundary**. Check first whether the squash ran, with
     `git log --oneline <previous-pr-branch>..HEAD`, reading the commits' **subjects**:
     - one commit whose subject is the PR's behavior sentence, **and** the PR has a **Suite** field →
-      the squash ran but approval is unrecorded: resume at step 3 after its squash. First run
+      the squash ran but approval is unrecorded: first run
+      `gh pr list --head <branch> --state all`. A PR listed means it was published — record it and
+      go to step 5. Otherwise resume at step 3 after its squash. Then run
       `git -C "$top" status --short`: anything there is a review change interrupted before its
       amend — show the user and ask whether to finish it, per *A change before approval* in
       [background-suite.md](background-suite.md), or discard it. Start the run only if Suite does
@@ -54,7 +56,7 @@ Then re-enter [Running a PR](../SKILL.md#running-a-pr) by the ledger:
     - **none at all** → nothing was built or committed: re-enter at step 3.
 
     When you re-enter the boundary this way, say at its step 3 that the PR may already have been
-    presented. Do not silently ask the user to approve the same PR twice.
+    presented or published. Do not silently ask the user to approve the same PR twice.
   - `<strategy> — paused: design done` → wait on the previous PR's run
     ([background-suite.md](background-suite.md), *Waiting on it*), then *Hand off*'s resume: a
     fresh `<strategy> — in progress` line, and the block without the pause paragraph.

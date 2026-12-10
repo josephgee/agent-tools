@@ -41,6 +41,8 @@ abandon. Never edited or summarized.
 - Abandon only on the user's confirmation, then run `references/abandon.md` as one step.
 - The plan, this ledger and reports are never committed. Never `git add` or `clean -x` them.
 - A PR the user took by hand is theirs: write no code in it.
+- Push only a branch already on the remote, or on an approval answered *publish*, or when the
+  user asks. Open a PR only on the latter two. A force push needs its own yes.
 ```
 
 ## The rest of the file
@@ -61,6 +63,7 @@ in one write; a PR's entry appears when its strategy is chosen.
 
 ### 01 — shipped
 - **Strategy**: internal
+- **PR**: #123
 - **Suite**: green: /home/me/.cache/slice-suite/myrepo-<feature-slug>-01
 - **Attempts**:
   - internal — shipped: reviewed
@@ -107,7 +110,7 @@ Set **Last updated** at each:
 - **Cutting the branch** — the PR's status to `in progress`.
 - **A guest's return** — the report copied in; the `Attempts` line closed with its Outcome.
 - **The boundary** — `Suite` set to `running: <dir>` at step 3, then status `shipped`, the
-  `Attempts` line closed, criteria ticked, backlog items.
+  `Attempts` line closed, `PR` set, criteria ticked, backlog items.
 - **A background run's result** — `Suite` set to `green: <dir>` or `red: …, <dir>`, and back to
   `running: <dir>` at every restart.
 - **An abandon** — the abandoned `Attempts` line and the new strategy.
@@ -122,6 +125,7 @@ The blocked path's fresh attempt lines are writes too.
 |---|---|
 | Heading | `### NN — <status>`, `NN` from the plan. Status is `chosen` (strategy recorded, branch not cut), `in progress` (branch cut) or `shipped`; a PR with no entry has not started. |
 | Strategy | What is running the PR *now*: `acceptance`, `internal`, `yolo`, `navigator`, `direct` or `hand`. |
+| PR | `#<number>` (published), `held` (local only) or `branch only` (pushed under a later published PR, no PR of its own). Set at `shipped`; Cleanup offers to publish the last two. |
 | Suite | `running: <dir>`, then `green: <dir>`, `red: <failing tests>, <dir>`, or `green: fixed — <what>, <dir>` after a reopen — the directory always kept, since Cleanup deletes it. Absent until the boundary. |
 | Attempts | One line per attempt, never removed, **closed in place** as its state changes: `<strategy> — <in progress \| handed back \| shipped \| blocked: <what stopped it> \| abandoned: <what entangled>>`, plus `<acceptance \| internal \| yolo> — paused: design done`, closed in place and followed by a fresh `in progress` line on resume. A `chosen` PR's first line
 already reads `in progress`: the PR's status, not the line, says whether its branch exists. `handed back` and `shipped` may carry `: <note>`, and the whole token `reviewed`, comma-separated after any note, when the guest reported its own review. |

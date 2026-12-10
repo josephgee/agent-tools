@@ -1,6 +1,6 @@
 ---
 name: slice-loop
-description: "Builds an agreed slice-plan plan one PR at a time: chooses the implementation strategy separately for each PR — a test-first guest skill, the agent directly, the user by hand — cuts a stacked branch per PR, hands it to that executor, reviews and squashes it at the boundary, runs the full suite in the background, and rolls back a strategy that proves wrong without losing the record of what was tried. Use when there is an agreed slices-*.md plan to build, or the user asks to build, execute or continue a sliced plan. Does not plan: with no agreed plan, use slice-plan first."
+description: "Builds an agreed slice-plan plan one PR at a time: chooses the implementation strategy separately for each PR — a test-first guest skill, the agent directly, the user by hand — cuts a stacked branch per PR, hands it to that executor, reviews, squashes and publishes it (pushes the branch, opens the PR) at the boundary unless the user holds it, runs the full suite in the background, and rolls back a strategy that proves wrong without losing the record of what was tried. Use when there is an agreed slices-*.md plan to build, or the user asks to build, execute or continue a sliced plan. Does not plan: with no agreed plan, use slice-plan first."
 compatibility: "Requires slice-plan — it reads its plan format and slicing doctrine, and builds only a plan it agreed. Requires design-review (and design-principles) and subagent delegation, for the boundary's design review of the PR diff; pin-impacted-flows, which lays and re-checks each PR's regression net; and git, whose branches and `git restore` make a strategy change reversible. Strategies: whatever the session has."
 metadata:
   soft-deps: slice-plan design-principles design-review pin-impacted-flows
@@ -250,7 +250,7 @@ Re-read the re-read set. Then:
    safety line.
 
    **Then start the full-suite run in the background**, per
-   [The background suite run](#the-background-suite-run), present the PR for review and stop,
+   [The background suite run](#the-background-suite-run), present the PR for review — asking *publish* or *hold* (step 4) — and stop,
    telling the user the suite is running in this tree — with, when step 2 was skipped, the guest's
    dismissed findings and their reasons, and anything left open at its cap. This is where the user
    changes the design, rejects the slicing, reorders what's left, or calls the feature done early.
@@ -263,9 +263,24 @@ Re-read the re-read set. Then:
    a signature, a moved responsibility, a new type or module — send the new diff through one
    design-review round as in step 2 before re-presenting. It is a re-slice instead only when it
    pulls in work another PR in the plan owns — then say which and ask.
-4. On approval, **read the run's status file** — red here is *Red before approval* in
-   [references/background-suite.md](references/background-suite.md); absent is fine, carry on.
-5. **Update the ledger**: mark the PR `shipped`, close its Attempts line, tick each criterion its
+4. **Approval is one of two answers: *publish*, the default, or *hold*.** On either, **read the
+   run's status file** — red here is *Red before approval* in
+   [references/background-suite.md](references/background-suite.md); absent or still running is
+   fine, carry on. If that red fix changed the commit, present it again and ask again: the user
+   approved a commit that no longer exists. Then, unless the answer was *hold*, **publish** — two
+   acts; tell the user which ones you did, since "push" alone could mean either:
+   - **Push the branch.** If an earlier PR's **PR** field reads `held`, its branch must reach the
+     remote first, as this PR's base — and this PR then cannot land until that one is opened. Ask
+     once: open those PRs too (publish them, bottom up), or push their branches only. Then
+     `git -C "$top" push -u origin <branch>`.
+   - **Open the PR**: `gh pr create --base <previous-pr-branch> --head <branch> --fill` — one
+     commit, so its subject and body become the PR's. If one already exists for the branch, an
+     interrupted session opened it: record that one.
+
+   If either act fails — no remote, no `gh`, auth, a base branch already merged and deleted (see
+   Cleanup's restack) — show the error, record `held`, and carry on.
+5. **Update the ledger**: mark the PR `shipped`, set its **PR** field — `#<number>` or `held`, and
+   `branch only` on each earlier one whose branch you just pushed — close its Attempts line, tick each criterion its
    obligation-2 proof now satisfies — with the test or proof that does, copied from the report's
    Criteria proof where there was one; you make the call, not the report — and record backlog items.
 6. **Re-slice if this PR's `Kind` is `thread`, or if a Later-PR discovery calls for it** — per
@@ -334,7 +349,7 @@ Do not re-invoke the same guest on an unchanged PR; it stops in the same place.
 ### Review comments on a shipped PR
 
 When the user brings review comments on a PR the ledger shows `shipped` (usually from the hosted
-PR, after they pushed), read [references/review-comments.md](references/review-comments.md) and
+PR), read [references/review-comments.md](references/review-comments.md) and
 follow it for every comment. The fix goes on that PR's branch as new commits, then the later
 branches are restacked. It never becomes a new PR, and never skips the re-trace, however small
 the fix.
@@ -376,9 +391,9 @@ entangled it — the abandoned attempts are the part worth reading. Then run Cle
 1. **Report the branch stack** — each PR's branch and its base — and offer to restack
    (`git rebase --onto <new-base> <old-base> <branch>`, from the bottom up) if an earlier PR was
    amended or merged after a later one was cut off it. Name separately any branch left behind by a
-   dropped PR.
-2. **Pushing and opening PRs is the user's call.** This skill produces a stack of local branches and
-   stops there.
+   dropped PR. A restacked branch already on the remote needs a force push: name them and ask.
+2. **List each PR whose PR field reads `held` or `branch only`**, and offer to publish them, bottom
+   up, per the boundary's step 4.
 3. **Remove this feature's suite runs** — `rm -rf "<dir>"` for each `<dir>` a ledger **Suite** field
    names. Runs of other features share the parent `slice-suite` directory; touch nothing there you
    did not read from this ledger.
