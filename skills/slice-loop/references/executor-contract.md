@@ -18,9 +18,12 @@ Whatever builds a PR owes exactly five things:
    restructured code stay green. **For a `yolo` PR** the passing test is replaced by its acceptance
    proofs passing — agent-run or user-confirmed — and those tick its criteria. Those two carve-outs
    are the only ones.
-   **The regression net is the exception: never edit a net proof.** The net's agent proofs the
+   **The regression net is the exception: never weaken a net proof.** The net's agent proofs the
    host names are part of the targeted tests, and one that turns red means this PR breaks another consumer: fix the
-   code, or hand back `blocked`.
+   code, or hand back `blocked`. A committed proof may change structure only — moved, merged into a
+   table, given shared fixtures — with its assertions unchanged and red proven again against the
+   break the host names; report each under Carry-forward as `net moved: <old> → <new>`. An
+   untracked proof stays where it is: merging it would commit a proof the user chose not to keep.
    **An earlier PR's test this PR breaks is the executor's to update** — routine, since each PR
    builds only what it needs. Change its **fixture** or call site wherever that absorbs it: an
    expectation edited to agree with the new behavior stops pinning its own PR's rule. Otherwise

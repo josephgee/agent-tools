@@ -17,9 +17,13 @@ You return exactly one line, and the tree is clean and committed whichever it is
   tests nearest the code you changed, picked with the runner's own file or directory filter) are
   green. Never the full suite.
 - **`departure: <what, and why> at <sha>`** — a fix needs something the agreed Design does not
-  describe or contradicts: a new interface or type, a changed boundary or contract. Stop, discard
+  describe or contradicts: a new interface or type, a changed boundary or contract. Test helpers, fixtures and a
+  private helper an `extends` fix adds to consolidate its named instances are not departures. Stop, discard
   uncommitted work, note it in `Current Position`, commit the state file.
 - **`blocked: <what stopped it> at <sha>`** — a fix shows the slice needs splitting. Leave the tree green and committed.
+  Not an `extends` fix you gave up on per *Every step*: move it to `Open at cap` as `deferred to a
+  refactor PR: <pattern>` instead of `fix discarded`, add `refactor PR needed: <pattern> — <instances>` to `## Later-PR Discoveries`,
+  and go on with the rest.
 
 ## Every step
 
@@ -27,8 +31,9 @@ Start each fix from a clean tree, make it, run the targeted tests, and commit it
 are green: `slice-tdd: review fix — <what>` or `slice-tdd: lint fix — <what>`. A step that breaks a
 test that passed before it and survives one repair attempt is discarded per
 [discard.md](discard.md); retry it once in smaller steps, and if that fails too, give up on it.
-Never touch a test except to fix a finding about that test or to move an earlier slice's test
-with structure a fix reshapes, assertions unchanged; never weaken an assertion to make a
+Never touch a test except to fix a finding about that test, or to change the structure of a test
+a fix reshapes or an `extends` finding names, assertions unchanged. Log every test outside the
+slice you touch on `## Earlier Tests Updated`. Never weaken an assertion to make a
 fix pass. A fix to a test or proof (assertion, recorder, harness) names in its commit message
 the failure it can no longer detect.
 

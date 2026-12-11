@@ -82,7 +82,7 @@ block keeps paragraphs **1, 2, 3 and 5**, numbered as such:
 > - **Criteria it advances**: `<each criterion, ID and full text, with its examples>`
 > - **Constraints**: `<the plan's Constraints, verbatim — they bind this PR>`
 > - **Test runner**: `<command>`
-> - **Regression net**: `<the Net runner command, and each proof path it runs>`, or `none`
+> - **Regression net**: `<the Net runner command, and each proof path it runs, committed or untracked, with the break it is red against>`, or `none`
 > - **Base branch**: `<previous PR's branch — what this PR is reviewed against>`
 > - **Plans directory**: `<plans-dir>`; **feature slug**: `<feature-slug>`; **PR number**: `<NN>`
 > - **Design**: `<path, or none>` — context, not a decision you are bound by
@@ -103,9 +103,12 @@ block keeps paragraphs **1, 2, 3 and 5**, numbered as such:
 > `scaffolding` PR, the whole obligation is that the existing tests over the restructured code stay
 > green — no new behavior, so no new test. Never hand back with a test red.
 >
-> **The regression net proofs above are part of your targeted tests, and you never edit one,
+> **The regression net proofs above are part of your targeted tests, and you never weaken one,
 > whatever your own rules say.** Each pins how another consumer of this code behaves today. A red
-> one means your change breaks that consumer: fix the code, or hand back `blocked`.
+> one means your change breaks that consumer: fix the code, or hand back `blocked`. A committed
+> proof may change structure only — moved, merged into a table, given shared fixtures — with its
+> assertions unchanged and red proven again against its break; report each as
+> `net moved: <old> → <new>` under Carry-forward. Leave an untracked proof where it is.
 >
 > **An earlier PR's test this PR breaks is yours to update, whatever your own rules say about
 > changing tests.** Change its fixture or call site wherever that absorbs it: an expectation edited
@@ -141,7 +144,7 @@ block keeps paragraphs **1, 2, 3 and 5**, numbered as such:
 > ## Criteria proof
 > <each criterion ID: the test or proof that satisfies it>
 > ## Carry-forward
-> <backlog items; out-of-scope gaps; any earlier PR's test you updated, and how>
+> <backlog items; out-of-scope gaps; any earlier PR's test you updated, and how; each `net moved` line>
 > ## Later-PR discoveries
 > <anything you learned that changes a later PR>
 > ## Learned

@@ -35,7 +35,7 @@ about to change), RED, GREEN (IMPLEMENT in `yolo`), TIDY (refactor and coverage)
 
 This skill runs only as a guest, under a host's handoff block. **With no block, do nothing**: say
 this skill needs a host such as `slice-loop`, and stop. The block carries everything this skill
-reads — the slice's behavior, `Kind`, criteria, Constraints, test runner, base branch, branch,
+reads — the slice's behavior, `Kind`, criteria, Constraints, test runner, regression net, base branch, branch,
 plans directory, feature slug, slice number (the block's PR number), mode, report path, design document and the plan's path, read-only — and owes five things: stay on
 the branch the host cut, leave your targeted tests green with a passing test for the slice's
 behavior, build only this slice and write no host file, commit as you go, and hand back before the
@@ -106,7 +106,9 @@ Look for `slice-tdd-<feature-slug>-<NN>.md` in the block's plans directory.
 - **Found** — read it. If its recorded slice behavior sentence or mode differs from the
   block's, it is stale (the host re-sliced or switched strategy): `git rm -f` it,
   commit that, and start fresh. Otherwise resume without asking — the host invoked you on this
-  slice, which is the decision: confirm the checked-out branch matches Session's `Branch`, say in
+  slice, which is the decision: confirm the checked-out branch matches Session's `Branch`, refresh
+  Session's `Regression net` from the block, re-apply this slice's `net moved` lines, and commit
+  it if it changed (the host lays the net between invocations), say in
   one line which phase you resume at, and continue from the recorded phase. Work after a phase's
   last commit is redone — including, in `acceptance` or `yolo` mode, a gate the user passed before the design
   commit landed: present the design again rather than assume the agreement.
@@ -117,7 +119,7 @@ Look for `slice-tdd-<feature-slug>-<NN>.md` in the block's plans directory.
    `<mode> — blocked: <kind> slice, no test-first move` now, before creating anything.
 2. Create the state file, starting with the Rules in Force header copied verbatim from
    [state-format.md](state-format.md). Fill in Session — mode, branch, base branch, test runner,
-   plan, design,
+   regression net, plan, design,
    report path — and the slice's behavior sentence, criteria and Constraints, copied from the
    block, not re-derived or re-negotiated here: every delegate reads this file, not the block. Set its phase to ACCEPT
    (`acceptance`, `yolo`) or DESIGN (`internal`). Do not commit it yet; that phase's commit does.
@@ -187,8 +189,9 @@ repository." Reading code is fine; probing behavior by running it waits for BUIL
      line that decided against it, visuals where they'd clarify a flow or data shape a paragraph
      would only restate.
    - **Which suite test will exercise the behavior sentence**, so obligation 2's "passing test for
-     the slice's behavior" is met, and **which test satisfies each criterion advanced** — one line
-     per criterion; in `yolo`, the ACCEPT row instead.
+     the slice's behavior" is met, and **which test, or row of a table test, satisfies each
+     criterion advanced** — one line per criterion, criteria of one shape as rows of one test; in
+     `yolo`, the ACCEPT row instead.
    - **Anything it learned that changes work the plan gives a later PR.** Include the Session's
      Plan path in the bundle as read-only context for this: its later PRs show what is not this
      slice's work.
@@ -284,14 +287,15 @@ at step 4's check. The round count carries over; a resume never resets the cap.
    not observations and need none. A `hold` to fix joins step 2's `To fix` list.
 1. **Delegate the review to a fresh subagent.** Prompt and bundle in
    [references/review-prompts.md](references/review-prompts.md), §"REVIEW's blind review" — read it
-   before spawning. The diff base is the state file's Session `Base branch`. Each finding comes back tagged `structural-if-fixed`
-   (fixing it would move responsibilities, add or merge types, or change contracts) or `local`.
+   before spawning. The diff base is the state file's Session `Base branch`. Each finding comes back tagged as that file defines:
+   `structural-if-fixed` or `local`, and `extends` where it applies.
 2. **Triage every finding** into one of three: **fix**, **dismiss** with a one-line reason, or
    **backlog** it. The blind reviewer cannot see the plan and will rank two kinds of finding
    highly; both are backlog entries however cheap. One asks to tighten an earlier slice's or the
    steel thread's test to assert exactly the current output — that test pins the seam, not the
    content. The other asks for behavior this slice does not have,
-   such as a missing error path. A finding that calls an untested guard dead is fixed by pinning
+   such as a missing error path. An `extends` finding that holds is a fix covering the existing
+   instances it names, unless it would add behavior or tighten an assertion: then the rule above. A finding that calls an untested guard dead is fixed by pinning
    the guard, never by deleting it. In `yolo`, dismiss a finding that asks for unit tests, citing the
    mode — unless it names logic the slice owns (a branch, a transformation): that is a `departure`,
    since the mode no longer fits, and goes to the user per BUILD step 3. Record the round in

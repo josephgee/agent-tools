@@ -32,7 +32,7 @@ abandon. Never edited or summarized.
 - Choose the strategy per PR and record it here before its branch is cut. State the executor's
   obligations at every handoff.
 - Lay a PR's net before its code; re-check it at every boundary and on every change after one. No
-  executor edits a net proof.
+  executor weakens a net proof.
 - A guest has handed back only when its six-heading report exists: copy it here, delete it, then
   check branch, tree and tests on disk. Close attempt lines in place; never remove or duplicate one.
 - No code on a PR until the previous suite run reads `0` (only `slice-tdd` starts early, paused).
@@ -114,7 +114,8 @@ Set **Last updated** at each:
 - **A background run's result** — `Suite` set to `green: <dir>` or `red: …, <dir>`, and back to
   `running: <dir>` at every restart.
 - **An abandon** — the abandoned `Attempts` line and the new strategy.
-- **Laying the net** — each entry's Net line, and the Session's **Net runner**.
+- **Laying the net** — each entry's Net line, and the Session's **Net runner**; the runner and the
+  entry's path again for a guest's `net moved` line.
 - **A review comment's fix** — its `Review changes` line.
 
 The blocked path's fresh attempt lines are writes too.

@@ -25,7 +25,10 @@ milestone and ladder drop, each delegate's return, each REVIEW round, and SHIP.
   alone. Never the full suite. Pressure log at each milestone, "nothing" is not an answer. Each
   flat run is a written `flat run N of 3` line; at three, discard. TIDY deletes first and checks coverage.
 - REVIEW is blind; a `structural-if-fixed` fix earns a fresh round, max three. Backlog, never fix,
-  a finding that tightens an earlier test or asks for behavior this slice lacks.
+  a finding that tightens an earlier test or asks for behavior this slice lacks; an `extends`
+  finding that holds is fixed, structure only, with its existing instances.
+- Session's Regression net proofs join every targeted-test run, whatever a phase lists. Never weaken
+  one: move it structure only, prove it red again, rewrite its Session path. Untracked ones stay put.
 - Hosted: write neither the plan nor any file of the loop's, commit as you go, no squash or PR; hand back with a report. SHIP gates on
   acceptance tests (not `internal`), unit tests, lint and review together.
 
@@ -42,6 +45,7 @@ milestone and ladder drop, each delegate's return, each REVIEW round, and SHIP.
 - **Design**: <path from the block, or none — context for DESIGN, never binding>
 - **Plan**: <path from the block — read-only context: its later PRs are not this slice's work>
 - **Test runner**: `<command>`
+- **Regression net**: <from the block, verbatim, each proof with its break> | none
 - **Lint command**: `<command>` | none found
 - **Started**: YYYY-MM-DD
 - **Last updated**: YYYY-MM-DD
@@ -69,8 +73,8 @@ dependencies and globals with each receiving layer; each branch decision and whe
 **Behavior-sentence test**: <the suite test that will exercise the slice's behavior sentence — in
 yolo, the acceptance row that proves it>
 
-**Criteria tests**: <one line per criterion advanced: `<ID>` — the test (in yolo, the acceptance
-row) that satisfies it>
+**Criteria tests**: <one line per criterion advanced: `<ID>` — the test or table-test row (in yolo,
+the acceptance row) that satisfies it>
 
 **Design review**: <findings, each fixed or dismissed with a reason — or "clean, nothing to
 fix">
@@ -121,17 +125,18 @@ each. REVIEW copies these into `## Review`'s `Out of scope` list when it creates
 
 ## Later-PR Discoveries
 
-Appended by DESIGN and BUILD whenever something learned changes work the plan gives a later PR, one
-line each. The hand-back report carries it to the host.
+Appended by DESIGN, BUILD and the fix delegate whenever something learned changes work the plan
+gives a later PR, one line each. The hand-back report carries it to the host.
 
-- none | <discovery — which later PR it affects>
+- none | <discovery — which later PR it affects> | `refactor PR needed: <pattern> — <instances>`
 
 ## Earlier Tests Updated
 
-Appended whenever this slice changes an earlier slice's test (MAKE ROOM, GREEN or IMPLEMENT), one
-line each. The hand-back report carries it to the host.
+Appended whenever this slice changes a test outside its own (MAKE ROOM, GREEN, IMPLEMENT or a
+review fix) or moves a net proof, one line each. The hand-back report carries it to the host.
 
-- none | `<test>` — <fixture or call site changed | narrowed | deleted>, and why — <commit>
+- none | `<test>` — <fixture or call site changed | narrowed | deleted | restructured>, and why — <commit>
+  | `net moved: <old> → <new>` — red against <break> — <commit>
 
 ## TIDY
 
@@ -144,7 +149,7 @@ line each. The hand-back report carries it to the host.
 main session that REVIEW has started. -->
 
 - **Rounds**: <N; what triggered each extra round — a `structural-if-fixed` fix, and which>
-- **To fix**: <finding — `structural-if-fixed` | `local`, one line each; the fix delegate empties
+- **To fix**: <finding — `structural-if-fixed` | `local`, plus `extends`, one line each; the fix delegate empties
   this list>
 - **Fixed**: <one line each, written by the fix delegate>
 - **Dismissed**: <finding — reason, one line each, pressure-log `hold`s dismissed at step 0

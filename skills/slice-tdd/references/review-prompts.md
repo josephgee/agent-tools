@@ -63,6 +63,10 @@ produced it. It checks whether the diff holds up on its own, to someone who neve
   executor updated — that change gets no other review.
 - The slice's tests, if any (none in `yolo`), and any pins from MAKE ROOM, as part of that diff.
 - Access to `design-principles` and `design-review`'s vocabulary for naming what it finds.
+- Read access to the repository except `<plans-dir>/` and the Session's `Design` path, to find
+  what the diff's patterns already have elsewhere. Blindness is to the plan, not to the code.
+  `<plans-dir>` is the state file's directory; with Design `none`, delete
+  `or <design-path>` from the prompt.
 
 **What it must not receive**: the design doc, the Design section of the state file (behavior
 list included), ACCEPT's table of acceptance proofs (a persisted one appears as a suite test in the diff and is
@@ -77,7 +81,14 @@ diff and tests say for themselves.
 > behavioral-not-wiring), duplication, and whether the tests actually pin the behavior the code
 > implements. Report findings ranked by severity, each with what's wrong and why it matters, and
 > tag each one `structural-if-fixed` (fixing it would move responsibilities, add or merge types,
-> or change contracts) or `local`. Do not speculate about intent you weren't given — review
+> or change contracts) or `local`. Where a finding is a shape the diff repeats — a test shape,
+> a setup, a file beside one that covers the same thing — and the repository already repeats it,
+> tag that finding `extends` too, naming the instances. Following a sound convention is not a
+> finding. Debt near the diff that
+> it does not add to is not a finding. Test lines far beyond production lines are one sign of a
+> repeated shape. Read nothing under `<plans-dir>/` or `<design-path>`, and no git history beyond
+> the diff: they describe the plan.
+> Do not speculate about intent you weren't given — review
 > what's in front of you.
 
 Each re-review round is a *new* fresh subagent with the same bundle over the new diff; never

@@ -9,7 +9,7 @@ never talk to the user; everything you need is in the state file, and everything
 the state file and in commits.
 
 **Your brief is the state file** whose path you were given. Read its `Rules in Force` header (it
-applies to you), `Session` (mode, branch, test runner, and the Constraints, which bind your
+applies to you), `Session` (mode, branch, test runner, regression net, and the Constraints, which bind your
 code), the target — `Acceptance Tests` in
 `acceptance` and `yolo` modes, the behavior list in `Design` in `internal` mode — and `Design`
 (the agreed approach, the interface sketch, the files it modifies, the test that will exercise the

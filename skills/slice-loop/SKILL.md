@@ -196,7 +196,8 @@ exists at the path the block named, with all six headings. Read it as soon as th
   with the same block; a second miss stops the PR — tell the user what is missing.
 - **Complete** — copy it into the ledger: close the Attempts line with its Outcome (adding
   `reviewed` when its Review says so), and record its Review lists, Criteria proof, Carry-forward,
-  Later-PR discoveries and Learned under the PR's entry. **Then delete the report.** Copy first:
+  Later-PR discoveries and Learned under the PR's entry, and for each `net moved` line update
+  the Net runner and the `## Net` entry's `committed:` path, never the plan. **Then delete the report.** Copy first:
   the report is the only record of these until the ledger has them.
 
 Then judge the guest by disk, never by the report — per *Reading the result* in
@@ -319,7 +320,8 @@ The one write this skill makes to the plan besides the net (*Laying the net*). R
 moves to a new PR immediately after it. Feature, criteria and Constraints stay as agreed; changing
 them is a new `slice-plan` session. A split or a narrowing is minor; a drop, a reorder, or widening
 a PR into another's work goes to the user first. A
-new PR takes the next free `NN`. Set the plan's **Last updated**.
+`refactor PR needed` discovery becomes a `Kind: refactor` PR immediately after this one, its
+reason the deferred pattern; tell the user. A new PR takes the next free `NN`. Set the plan's **Last updated**.
 
 ### The background suite run
 

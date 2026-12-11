@@ -19,7 +19,7 @@ what finishing it produces. Delete an entry when it ships; the commit records it
   builder sets its own bar. Control runs the wrong way: the host should hold the builder to the
   acceptance tests.
 - **Precedent**: slice-loop already does this for the regression net. It lays the net in a
-  subagent, before any code, and no executor may edit a net proof.
+  subagent, before any code, and no executor may weaken a net proof.
 - **Also fixes**: `direct`, `hand` and `navigator` PRs currently get no acceptance tests at all.
   If the host owns them, every strategy is held to the same proof.
 - **Done when**: slice-loop writes each PR's acceptance tests before handoff, the handoff block
