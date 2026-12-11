@@ -20,7 +20,7 @@ milestone and ladder drop, each delegate's return, each REVIEW round, and SHIP.
   file, never the diff. Every phase's closing commit sets the next phase.
 - Keep existing behavior the slice sentence doesn't change; reshape structure, earlier slices'
   included. An earlier test it breaks: fixture first, else narrow, never weaker; committed alone.
-- MAKE ROOM pins untested code before changing it. New interfaces get raising stubs; a RED test
+- Pin untested code before changing it: MAKE ROOM's, and an `extends` fix's instances. New interfaces get raising stubs; a RED test
   that passes immediately gets a mutation check. Touch a test in GREEN only by amendment, committed
   alone. Never the full suite. Pressure log at each milestone, "nothing" is not an answer. Each
   flat run is a written `flat run N of 3` line; at three, discard. TIDY deletes first and checks coverage.

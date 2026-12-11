@@ -27,8 +27,12 @@ You return exactly one line, and the tree is clean and committed whichever it is
 
 ## Every step
 
-Start each fix from a clean tree, make it, run the targeted tests, and commit it alone when they
-are green: `slice-tdd: review fix — <what>` or `slice-tdd: lint fix — <what>`. A step that breaks a
+Start each fix from a clean tree. An `extends` fix that changes production code outside this
+feature's earlier slices first breaks each instance once, runs the targeted tests and restores it;
+an instance no test turns red is pinned before the fix: invoke `backfill-tests` (a bug it finds
+stays xfail and goes to `## Later-PR Discoveries`), commit the pins alone as `slice-tdd: pin <what>
+before review fix`, and return here. Pinning past a few commits counts as giving up on the fix.
+Then make the fix, run the targeted tests, and commit it alone when they are green: `slice-tdd: review fix — <what>` or `slice-tdd: lint fix — <what>`. A step that breaks a
 test that passed before it and survives one repair attempt is discarded per
 [discard.md](discard.md); retry it once in smaller steps, and if that fails too, give up on it.
 Never touch a test except to fix a finding about that test, or to change the structure of a test

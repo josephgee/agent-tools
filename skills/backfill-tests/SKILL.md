@@ -67,7 +67,7 @@ the seam the coming refactor should address. Record it and write the simplest te
 2. **Identify the test runner and get the full suite green** as a baseline — `pytest`, `npm test`,
    `go test ./...`, `cargo test`. Read `package.json` / `pyproject.toml` / equivalent if unsure. A
    red baseline means "green" proves nothing later; fix it or get the user's sign-off on the known
-   failures first.
+   failures first. Invoked by another skill, use its test scope as the baseline instead.
 3. **Pick one target** — a function, method, or tight cluster, not a module. If it's huge, take its
    collaborators one at a time. This technique suits untested, branchy, or tangled code you're
    about to change. It does not suit code that doesn't exist yet (plan it with [slice-plan](../slice-plan/SKILL.md), build it with [slice-loop](../slice-loop/SKILL.md)) or
