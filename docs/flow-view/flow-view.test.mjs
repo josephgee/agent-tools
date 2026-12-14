@@ -11,30 +11,39 @@ import vm from 'node:vm';
 const TOOL = path.dirname(fileURLToPath(import.meta.url));
 
 async function until(read, what) {
-  const end = Date.now() + 5000;
+  const end = performance.now() + 120000;                     // only ever stops a hung test
   for (;;) {
     const value = read();
     if (value) return value;
-    if (Date.now() > end) throw new Error(`waited 5 s for ${what}`);
+    if (performance.now() > end) throw new Error(`waited two minutes for ${what}`);
     await new Promise(r => setTimeout(r, 20));
   }
 }
 
 const readOr = (file, fallback) => { try { return fs.readFileSync(file, 'utf8'); } catch { return fallback; } };
 const isRunning = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const startedBy = pid => spawnSync('pgrep', ['-P', `${pid}`], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean).map(Number);
 
 // ---------- the launcher ----------
-const ORIGIN = 'https://github.com/o-1/r.e_p';
+const ORIGIN = 'https://github.com/o-1/r.e_p', OTHER_REPO = 'https://github.com/o-1/other.git';
 const pull = (number, headRefName, more) => ({ number, url: `${ORIGIN}/pull/${number}`, isCrossRepository: false, headRefName, state: 'OPEN', ...more });
 
 // Runs as `gh`, not here: answers the query as GitHub does, from the slices' GitHub PRs, and rejects one GitHub would reject.
 function fakeGh(require) {
   const fs = require('node:fs'), root = require('node:path').dirname(__dirname);
-  fs.writeFileSync(root + '/call', JSON.stringify(process.argv.slice(2)));
+  const { does, takes, pulls } = JSON.parse(fs.readFileSync(root + '/github.json', 'utf8'));
+  fs.writeFileSync(root + '/call', JSON.stringify({ at: +fs.readFileSync(root + '/now', 'utf8'), does, args: process.argv.slice(2) }));
   fs.renameSync(root + '/call', root + '/calls/' + process.pid);
-  const { does, pulls } = JSON.parse(fs.readFileSync(root + '/github.json', 'utf8'));
-  if (does === 'hang') return setTimeout(() => {}, 60000);
+  if (takes) require('node:child_process').execFileSync('sleep', [`${takes}`]);
+  if (does === 'hang, leaving a child that prints late') require('node:child_process').spawn('sh', ['-c', `
+    PATH="\${PATH#*:}"
+    while [ -d calls ] && [ ! -e print-late ]; do sleep 0.1; done
+    [ -d calls ] || exit; printf '{"data":{"repository":{}}}'; : > printed-late`], { cwd: root, stdio: ['ignore', 'inherit', 'ignore'] });
+  if (does.startsWith('hang')) return setInterval(() => {}, 60000);
   if (does === 'fail') { console.error('error connecting to api.github.com'); process.exitCode = 1; return; }
+  if (does === 'print nothing') return;
+  if (does === 'print garbage') return console.log('<html>');
+  if (does === 'find no repository') return console.log('{"data":{"repository":null}}');
 
   const reject = why => { throw new Error(why); };
   function parse(query) {
@@ -86,16 +95,80 @@ function fakeGh(require) {
   catch (e) { answer = { errors: [{ message: e.message }] }; process.exitCode = 1; }
   if (does === 'answer in part') { answer.data.repository.b1 = null; process.exitCode = 1; }
   const json = JSON.stringify(answer);
+  if (does === 'break off halfway') { process.stdout.write(json.slice(0, json.length / 2)); process.exitCode = 1; return; }
   console.log(process.env.CLICOLOR_FORCE || process.env.GH_FORCE_TTY ? `\x1b[1;37m${json}\x1b[m` : json);
 }
 
+// Time in a worktree stands still until the test moves it on. These run as `sleep`, which ends when the test says so, and as `date`, which the test can set back.
+const START = 2e9;
+const fakeSleep = root => `#!/bin/sh
+PATH='${process.env.PATH}' nap='${root}/naps/'$$
+mkfifo "$nap.end" && echo "{\\"seconds\\":$1,\\"parent\\":$PPID,\\"end\\":$(($(cat '${root}/now') + $1))}" > "$nap.new" && mv "$nap.new" "$nap.json"
+read _ < "$nap.end"
+exit 0
+`;
+const fakeDate = root => `#!/bin/sh
+PATH='${process.env.PATH}'
+if [ "$*" = +%s ]; then echo $(($(cat '${root}/now') - $(cat '${root}/behind'))); else exec date "$@"; fi
+`;
+
+// Moves one worktree's time, and with it its flow-view, on from tick to tick.
+// Of sleeps over in the same second the tick's is the last, or with `tickFirst` the first: the others are then found over a tick later.
+function fakeTime({ root, interval, tickFirst, install, loopPid, lookups }) {
+  const naps = path.join(root, 'naps');
+  let now;
+  const setNow = time => { now = time; fs.writeFileSync(path.join(root, 'now'), `${now}\n`); };
+  const asleep = () => fs.readdirSync(naps).filter(name => name.endsWith('.json')).map(name => ({ pid: parseInt(name), ...JSON.parse(fs.readFileSync(path.join(naps, name), 'utf8')) }))
+    .filter(nap => isRunning(nap.pid));
+  const betweenTicks = () => until(() => {                    // the loop sleeps, and all it started is asleep or waiting for a sleep too, done or hung
+    const loop = loopPid(), sleeping = asleep(), tick = sleeping.find(nap => nap.parent === loop && nap.seconds === interval);
+    if (!isRunning(loop)) throw new Error('flow-view ended by itself');
+    if (!tick) return null;
+    const settled = new Set([...sleeping.flatMap(nap => [nap.pid, nap.parent]), ...lookups().filter(call => call.does.startsWith('hang')).map(call => call.pid)]);
+    return startedBy(loop).every(pid => settled.has(pid)) && tick;
+  }, 'flow-view to finish its tick');
+  const wake = async nap => {
+    await until(() => {
+      try { fs.closeSync(fs.openSync(path.join(naps, `${nap.pid}.end`), fs.constants.O_WRONLY | fs.constants.O_NONBLOCK)); return true; }
+      catch (e) { if (e.code === 'ENXIO') return !isRunning(nap.pid); throw e; }   // not reading yet
+    }, 'a sleep to listen');
+    await until(() => !isRunning(nap.pid), 'a sleep to end');
+  };
+  const endTick = async () => {                               // and, in order, every sleep over by then
+    const tick = await betweenTicks();
+    for (const nap of asleep().filter(nap => nap.pid !== tick.pid && (nap.end < tick.end || nap.end === tick.end && !tickFirst)).sort((a, b) => a.end - b.end)) {
+      setNow(nap.end);
+      await wake(nap);
+      await betweenTicks();                                   // what waited for it goes on
+    }
+    setNow(tick.end);
+    await wake(tick);
+  };
+  const writes = async count => { for (let i = 0; i < count; i++) { await endTick(); await betweenTicks(); } };
+  const writesUntil = async (done, what) => {
+    for (let i = 0; !done(); i++) {
+      if (i === 200) throw new Error(`${i} writes without ${what}`);
+      await writes(1);
+    }
+  };
+  const endTickOf = async loop => { for (const nap of asleep().filter(nap => nap.parent === loop && nap.seconds === interval)) await wake(nap); };
+
+  fs.mkdirSync(naps);
+  install('sleep', fakeSleep(root));
+  install('date', fakeDate(root));
+  const setDateBack = seconds => fs.writeFileSync(path.join(root, 'behind'), `${seconds}\n`);
+  setDateBack(0);
+  setNow(START);
+  return { now: () => now, setDateBack, asleep, betweenTicks, endTickOf, writes, writesUntil };
+}
+
 // A repo on plan `demo`: 01 and 02 approved, 03 being built, 04 with no branch yet.
-function worktree(t, { branches = ['demo/01-first', 'demo/02-second', 'demo/03-third'], plan = PLAN, origin = ORIGIN, github = {} } = {}) {
+function worktree(t, { branches = ['demo/01-first', 'demo/02-second', 'demo/03-third'], plan = PLAN, origin = ORIGIN, github: atFirst = {}, interval = 3, tickFirst = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-view-test-'));
   const repo = path.join(root, 'repo'), bin = path.join(root, 'bin'), calls = path.join(root, 'calls'), view = path.join(repo, '.git/flow-view');
   for (const dir of [repo, bin, calls]) fs.mkdirSync(dir);
   const env = {
-    PATH: `${bin}:${process.env.PATH}`, HOME: root, XDG_CACHE_HOME: path.join(root, 'cache'), LANG: 'C.UTF-8', FLOW_VIEW_INTERVAL: '0.2',
+    PATH: `${bin}:${process.env.PATH}`, HOME: root, XDG_CACHE_HOME: path.join(root, 'cache'), LANG: 'C.UTF-8', FLOW_VIEW_INTERVAL: `${interval}`,
     GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null',
     GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid',
   };
@@ -107,43 +180,54 @@ function worktree(t, { branches = ['demo/01-first', 'demo/02-second', 'demo/03-t
   const git = (...args) => run('git', ...args);
   const install = (name, script) => fs.writeFileSync(path.join(bin, name), script, { mode: 0o755 });
   const commit = subject => git('commit', '-q', '--allow-empty', '-m', subject);
+  const cut = branch => { git('checkout', '-q', '-b', branch); commit(`begin ${branch}`); };
+  const github = now => {                                     // what GitHub has from now on, and what `gh` does
+    fs.writeFileSync(path.join(root, 'github.next'), JSON.stringify({ does: 'answer', pulls: [], ...now }));
+    fs.renameSync(path.join(root, 'github.next'), path.join(root, 'github.json'));
+  };
   const loopPid = () => +readOr(path.join(view, 'pid'), 0);
+  const lookups = () => fs.readdirSync(calls).map(pid => ({ pid: +pid, ...JSON.parse(fs.readFileSync(path.join(calls, pid), 'utf8')) })).sort((a, b) => a.at - b.at);
+
+  const { now, setDateBack, asleep, betweenTicks, endTickOf, writes, writesUntil } = fakeTime({ root, interval, tickFirst, install, loopPid, lookups });
+
   const stop = async () => {
     const pid = loopPid();
     run(path.join(TOOL, 'flow-view'), 'stop');
-    if (pid) await until(() => !isRunning(pid), 'the loop to end');
+    if (!pid) return;
+    await endTickOf(pid);
+    await until(() => !isRunning(pid), 'the loop to end');
   };
-  const lookups = () => fs.readdirSync(calls).map(pid => ({ pid: +pid, args: JSON.parse(fs.readFileSync(path.join(calls, pid), 'utf8')) }));
   t.after(async () => {
-    try { await stop(); }
+    try { if (isRunning(loopPid() || NaN)) { await betweenTicks(); await stop(); } }
     finally {
-      for (const { pid } of lookups()) if (isRunning(pid)) process.kill(pid);
+      for (const { pid } of [...lookups(), ...asleep()]) try { process.kill(pid); } catch { /* gone */ }
       fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
     }
   });
 
   install('cmux', '#!/bin/sh\n');
   install('gh', `#!${process.execPath}\n(${fakeGh})(require);\n`);
-  fs.writeFileSync(path.join(root, 'github.json'), JSON.stringify({ does: 'answer', pulls: [], ...github }));
+  github(atFirst);
   git('init', '-q', '-b', 'main');
   if (origin) git('remote', 'add', 'origin', origin);
   commit('base');
-  for (const branch of branches) { git('checkout', '-q', '-b', branch); commit(`begin ${branch}`); }
+  branches.forEach(cut);
   fs.mkdirSync(path.join(repo, 'plans'));
   if (plan) fs.writeFileSync(path.join(repo, 'plans/slices-demo.md'), plan);
 
   const dataFile = path.join(view, 'data.js');
-  const writes = async count => {
-    for (let i = 0; i < count; i++) {
-      const before = fs.statSync(dataFile, { throwIfNoEntry: false })?.mtimeMs;
-      await until(() => { const now = fs.statSync(dataFile, { throwIfNoEntry: false })?.mtimeMs; return now && now !== before; }, 'flow-view to write its data');
-    }
-  };
   return {
-    root, view, env, commit, stop, writes, lookups,
-    start: async () => { run(path.join(TOOL, 'flow-view')); await writes(1); },
+    root, view, env, git, commit, cut, github, loopPid, stop, writes, writesUntil, lookups, now, setDateBack,
+    running: () => startedBy(loopPid()),
+    start: async () => {
+      const older = loopPid();
+      run(path.join(TOOL, 'flow-view'));
+      await until(() => ![0, older].includes(loopPid()), 'flow-view to start');
+      await betweenTicks();
+    },
     lookup: () => until(() => lookups()[0], 'flow-view to ask GitHub'),
-    answer: () => until(() => /"github":"[^"]/.test(fs.readFileSync(dataFile, 'utf8')), "GitHub's answer in the page's data"),
+    lookupsAfter: count => writesUntil(() => lookups().length > count, `lookup ${count + 1}`),
+    answer: () => writesUntil(() => /"github":"[^"]/.test(fs.readFileSync(dataFile, 'utf8')), "GitHub's answer in the page's data"),
     data: () => fs.readFileSync(dataFile, 'utf8'),
   };
 }
@@ -155,16 +239,16 @@ const PLAN = `# Slice Plan\n
 ## PRs\n\n${[slice('01', 'first'), slice('02', 'second'), slice('03', 'third'), slice('04', 'fourth')].join('\n')}`;
 
 // ---------- the page ----------
-function openPage() {
+function openPage(now = () => START) {
   const elements = {}, seen = { renders: 0, html: '' };
   const element = () => ({ classList: { toggle() {}, add() {} } });
   const app = {
     set innerHTML(html) { seen.html = html; seen.renders++; tabs = null; },
     querySelectorAll: () => tabs ??= [...seen.html.matchAll(/data-tab="(\w+)"/g)].map(m => ({ dataset: { tab: m[1] } })),
   };
-  let tabs, script;
+  let tabs, script, readsEvery = Infinity;
   const context = vm.createContext({
-    TextDecoder, Uint8Array, atob, setInterval() {},
+    TextDecoder, Uint8Array, atob, setInterval(run, ms) { readsEvery = Math.min(readsEvery, ms / 1000); }, Date: class extends Date { static now() { return now() * 1000; } },
     document: {
       querySelector: selector => selector === '#app' ? app : elements[selector] ??= element(),
       getElementById: () => null,
@@ -181,6 +265,7 @@ function openPage() {
     currentSlice: () => tab('slice').split('<div id="pane">')[1],
     header: () => elements['#readAt'].textContent,
     renders: () => seen.renders,
+    readsEvery,                                               // seconds, its shortest timer
   };
 }
 
@@ -191,12 +276,12 @@ const base64 = text => Buffer.from(text).toString('base64');
 const gitLine = (nn, name, code) => ['pr', 'demo', nn, `demo/${nn}-${name}`, code, '', 'none', 1, 1, 'a commit', 0, 0, 'none', 0].join('\t');
 const STATUS = ['meta\tmain\tdemo/02-second', gitLine('01', 'first', 'approved'), gitLine('02', 'second', 'building')].join('\n');
 const pageData = ({ status = STATUS, ...more } = {}) => `window.FLOW_DATA=${JSON.stringify({
-  t: Math.floor(Date.now() / 1000), worktree: 'wt', plans: 'plans', git: base64(status),
+  t: START, worktree: 'wt', plans: 'plans', git: base64(status),
   files: { 'slices-demo.md': { m: 1000, b: base64(PLAN) } }, ...more,
 })};`;
 
 test("each slice's card shows where git says the slice stands", async t => {
-  const wt = worktree(t), page = openPage();
+  const wt = worktree(t), page = openPage(wt.now);
   await wt.start();
   page.load(wt.data());
   assert.match(page.card('01'), /<span class="chip done">approved<\/span>/);
@@ -225,14 +310,14 @@ test('the page re-renders when a status changes, and only then', () => {
 const answer = (...slices) => ({ github: base64(JSON.stringify({ data: { repository: Object.fromEntries(slices.map((nodes, i) => [`b${i}`, { nodes }])) } })) });
 
 async function linkedPage(wt) {
-  const page = openPage();
+  const page = openPage(wt.now);
   await wt.start();
   await wt.answer();
   page.load(wt.data());
   return page;
 }
 
-test('a slice links to the GitHub PR its branch had when flow-view started', async t => {
+test("a slice links to its branch's GitHub PR", async t => {
   const wt = worktree(t, { github: { pulls: [pull(41, 'demo/01-first'), pull(43, 'demo/03-third')] } });
   const page = await linkedPage(wt);
   assert.deepEqual(links(page.card('01')), [linkTo(41)]);
@@ -282,7 +367,7 @@ test('one request to github.com names every slice that has a branch', async t =>
 });
 
 async function assertWorksWithoutLinks(wt) {
-  const page = openPage();
+  const page = openPage(wt.now);
   await wt.writes(2);
   wt.commit('third slice goes on');
   await wt.writes(2);
@@ -305,6 +390,7 @@ test("the page works, without links, when gh isn't installed", async t => {
   for (const dir of wt.env.PATH.split(':').slice(1).filter(dir => fs.existsSync(dir)).reverse())
     for (const name of ['bash', 'git', 'date', 'base64', 'nohup', 'cat', 'tr', 'cut', 'sed', 'grep', 'head', 'basename', 'dirname', 'mkdir', 'cp', 'mv', 'rm', 'sleep', 'ps'])
       if (fs.existsSync(path.join(dir, name))) { fs.rmSync(path.join(bin, name), { force: true }); fs.symlinkSync(path.join(dir, name), path.join(bin, name)); }
+  for (const name of ['sleep', 'date']) { fs.rmSync(path.join(bin, name)); fs.symlinkSync(path.join(wt.root, 'bin', name), path.join(bin, name)); }
   wt.env.PATH = bin;
   await wt.start();
   await assertWorksWithoutLinks(wt);
@@ -356,7 +442,7 @@ describe('which origins count as GitHub', { concurrency: true }, () => {
     ...['https://gitlab.com/o-1/r.e_p.git', 'https://github.com.example.org/o-1/r.e_p', 'https://github.com@example.org/o-1/r.e_p', 'https://notgithub.com/o-1/r.e_p',
       'git@github-work:o-1/r.e_p.git', '/srv/github.com/o-1/r.e_p'].map(origin => [`origin ${origin}`, { origin }]),
   ]) test(`with ${name}, nothing is asked of GitHub or said about it`, async t => {
-    const wt = worktree(t, setup), page = openPage();
+    const wt = worktree(t, setup), page = openPage(wt.now);
     await wt.start();
     await wt.writes(2);
     page.load(wt.data());
@@ -373,12 +459,162 @@ for (const [name, setup] of [['no plan', { plan: null }], ['a plan with no branc
   assert.deepEqual(wt.lookups(), []);
 });
 
-for (const does of ['answer', 'hang']) test(`stopping flow-view ends its lookup and leaves only the page and its data when gh ${does}s`, async t => {
+for (const [does, left] of [['answer', ['data.js', 'github-o-1+r.e_p', 'index.html']], ['hang', ['data.js', 'index.html']]]) test(`stopping flow-view ends all it started and leaves only the page, its data and the links found when gh ${does}s`, async t => {
   const wt = worktree(t, { github: { does } });
   await wt.start();
   const { pid } = await wt.lookup();
-  if (does === 'answer') await until(() => !isRunning(pid), 'the lookup to end');
+  if (does === 'answer') await wt.answer();
+  const started = [pid, ...wt.running()];
   await wt.stop();
-  await until(() => !isRunning(pid), 'the lookup to end');
-  assert.deepEqual(fs.readdirSync(wt.view).sort(), ['data.js', 'index.html']);
+  await until(() => !started.some(isRunning), 'all it started to end');
+  assert.deepEqual(fs.readdirSync(wt.view).sort(), left);
+});
+
+// ---------- the lookup, repeated ----------
+const linksBySlice = page => ['01', '02', '03', '04'].map(nn => links(page.card(nn)));
+const FOUND = [pull(41, 'demo/01-first'), pull(42, 'demo/02-second')];
+const FOUND_LINKS = [[linkTo(41)], [linkTo(42)], [], []];
+
+// Keeps loading the data into a page left open, as its timer does, until `done`; `check` must hold each time.
+async function leaveOpen(wt, page, done, what, check = () => {}) {
+  let loads = 0;
+  do {
+    if (++loads > 200) throw new Error(`200 loads without ${what}`);
+    await wt.writes(1);
+    page.load(wt.data());
+    check();
+  } while (!done());
+}
+const times = count => () => --count === 0;
+const keepsLinks = page => () => assert.deepEqual(linksBySlice(page), FOUND_LINKS);
+
+describe('while flow-view runs', { concurrency: true }, () => {
+  test('a GitHub PR opened while flow-view runs gets its link at the next lookup', async t => {
+    const wt = worktree(t), page = await linkedPage(wt);
+    assert.deepEqual(linksBySlice(page), [[], [], [], []]);
+    wt.github({ pulls: [pull(42, 'demo/02-second')] });
+    await leaveOpen(wt, page, () => links(page.card('02')).length, "slice 02's link");
+    assert.deepEqual(linksBySlice(page), [[], [linkTo(42)], [], []]);
+    assert.equal(wt.lookups().length, 2);
+  });
+
+  test('links come from a lookup that takes longer than a tick', async t => {
+    const wt = worktree(t, { interval: 3, github: { takes: 5, pulls: FOUND } }), page = await linkedPage(wt);
+    assert.deepEqual(linksBySlice(page), FOUND_LINKS);
+    assert.equal(wt.now(), START + 6, 'at the first tick after it');
+  });
+
+  test('a GitHub PR for a branch cut while flow-view runs gets its link', async t => {
+    const wt = worktree(t, { github: { pulls: FOUND } }), page = await linkedPage(wt);
+    wt.cut('demo/04-fourth');
+    wt.github({ pulls: [...FOUND, pull(44, 'demo/04-fourth')] });
+    await leaveOpen(wt, page, () => links(page.card('04')).length, "slice 04's link");
+    assert.deepEqual(linksBySlice(page), [[linkTo(41)], [linkTo(42)], [], [linkTo(44)]]);
+  });
+
+  for (const does of ['fail', 'hang', 'print nothing', 'print garbage', 'find no repository', 'break off halfway', 'answer in part'])
+    test(`links stay when gh starts to ${does}, and a new one comes once it answers`, async t => {
+      const wt = worktree(t, { github: { pulls: FOUND } }), page = await linkedPage(wt);
+      const before = wt.lookups().length;
+      wt.github({ does, pulls: FOUND });
+      wt.commit('third slice goes on');
+      await leaveOpen(wt, page, () => wt.lookups().length >= before + 2, 'two more lookups', keepsLinks(page));
+      assert.match(page.header(), /^live /);
+      assert.match(page.card('03'), /building — 2 commits/);
+      await until(() => !isRunning(wt.lookups()[before].pid), 'the unanswered lookup to be gone');
+      wt.github({ pulls: [...FOUND, pull(43, 'demo/03-third')] });
+      await leaveOpen(wt, page, () => links(page.card('03')).length, "slice 03's link");
+      assert.deepEqual(linksBySlice(page), [[linkTo(41)], [linkTo(42)], [linkTo(43)], []]);
+    });
+
+  for (const [where, origin] of Object.entries({ 'off GitHub': 'https://gitlab.com/o-1/r.e_p.git', 'to another GitHub repo': OTHER_REPO }))
+    for (const [when, takes] of [['between lookups', 0], ['during a lookup', 10]])
+      test(`no link of the old origin is left a minute after it moves ${where} ${when}`, async t => {
+        const wt = worktree(t, { github: { takes, pulls: FOUND } }), page = openPage(wt.now);
+        await wt.start();
+        if (!takes) await wt.answer();
+        wt.git('remote', 'set-url', 'origin', origin);
+        wt.github({ does: 'fail' });
+        const moved = wt.now();
+        await wt.writesUntil(() => wt.now() >= moved + 60, 'a minute gone by');
+        await leaveOpen(wt, page, times(15), 'fifteen loads', () => assert.deepEqual(linksBySlice(page), [[], [], [], []]));
+      });
+
+  test('links stay when a lookup given up on leaves a child that prints late', async t => {
+    const wt = worktree(t, { github: { pulls: FOUND } }), page = await linkedPage(wt);
+    const before = wt.lookups().length;
+    wt.github({ does: 'hang, leaving a child that prints late', pulls: FOUND });
+    await wt.lookupsAfter(before);
+    wt.github({ pulls: [...FOUND, pull(43, 'demo/03-third')] });
+    await leaveOpen(wt, page, () => links(page.card('03')).length, "slice 03's link", () => assert.deepEqual(linksBySlice(page).slice(0, 2), FOUND_LINKS.slice(0, 2)));
+    fs.writeFileSync(path.join(wt.root, 'print-late'), '');
+    await until(() => fs.existsSync(path.join(wt.root, 'printed-late')), 'the child to print');
+    await leaveOpen(wt, page, times(3), 'three loads', () => assert.deepEqual(linksBySlice(page), [[linkTo(41)], [linkTo(42)], [linkTo(43)], []]));
+  });
+});
+
+// Counted in the seconds flow-view asks `sleep` for; no clock is read.
+describe('at most 120 lookups an hour, and a new link within a minute', { concurrency: true }, () => {
+  const APART = 3600 / 119 / 0.9;                             // 120 calls span 119 gaps, and `sleep` can run 10% fast
+  for (const interval of [1, 5]) for (const does of ['answer', 'fail']) test(`lookups keep their distance when gh ${does}s, at an interval of ${interval}`, async t => {
+    const wt = worktree(t, { interval, github: { does } });
+    await wt.start();
+    await wt.lookupsAfter(2);
+    const at = wt.lookups().map(call => call.at), gaps = at.slice(1).map((time, i) => time - at[i]);
+    for (const gap of gaps) assert.ok(gap >= APART, `${gaps} s apart, not at least ${APART}`);
+  });
+
+  test('lookups keep their distance when the date is set back an hour', async t => {
+    const wt = worktree(t);
+    await wt.start();
+    await wt.lookupsAfter(1);
+    wt.setDateBack(3600);
+    await wt.lookupsAfter(3);
+    const [first, second, third, fourth] = wt.lookups().map(call => call.at), apart = second - first;
+    assert.deepEqual([third - second, fourth - third], [apart, apart]);
+  });
+
+  for (const interval of [1, 5]) for (const does of ['answer', 'fail']) test(`a GitHub PR opened just after gh began to ${does} is linked within a minute, at an interval of ${interval}`, async t => {
+    const wt = worktree(t, { interval, tickFirst: true, github: { does, takes: 10 } }), page = openPage(wt.now);
+    await wt.start();
+    const { at: opened } = await wt.lookup();
+    wt.github({ takes: 10, pulls: [pull(42, 'demo/02-second')] });
+    await leaveOpen(wt, page, () => links(page.card('02')).length, "slice 02's link");
+    const seen = wt.now() + page.readsEvery - opened;         // the page had just read when the link was written
+    assert.ok(seen <= 60, `linked after ${seen} s`);
+  });
+});
+
+describe('links found in an earlier run', { concurrency: true }, () => {
+  const restarts = { 'started again': () => {}, 'stopped and started': wt => wt.stop() };
+  for (const [how, before] of Object.entries(restarts)) test(`stay when flow-view is ${how} while GitHub can't be reached`, async t => {
+    const wt = worktree(t, { github: { pulls: FOUND } });
+    await linkedPage(wt);
+    wt.github({ does: 'fail' });
+    const asked = wt.lookups().length, page = openPage(wt.now);
+    await before(wt);
+    await wt.start();
+    await wt.lookupsAfter(asked);
+    await leaveOpen(wt, page, times(3), 'three loads', keepsLinks(page));
+  });
+
+  test("starting flow-view again during a lookup ends the one it replaces, and shows what the new one's first lookup finds", async t => {
+    const wt = worktree(t, { interval: 3, github: { takes: 5, pulls: FOUND } });
+    await wt.start();
+    const replaced = wt.loopPid(), page = await linkedPage(wt);
+    assert.deepEqual(linksBySlice(page), FOUND_LINKS);
+    assert.equal(wt.lookups().length, 2, 'one lookup each');
+    await until(() => !isRunning(replaced), 'the replaced loop to end');
+  });
+
+  test('are gone when origin is another GitHub repo', async t => {
+    const wt = worktree(t, { github: { pulls: FOUND } }), page = openPage(wt.now);
+    await linkedPage(wt);
+    await wt.stop();
+    wt.git('remote', 'set-url', 'origin', OTHER_REPO);
+    wt.github({ does: 'fail' });
+    await wt.start();
+    page.load(wt.data());
+    assert.deepEqual(linksBySlice(page), [[], [], [], []]);
+  });
 });

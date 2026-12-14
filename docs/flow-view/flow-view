@@ -11,7 +11,7 @@
 # with `cmux browser open` when cmux is on PATH; otherwise prints the file:// URL to open.
 # One loop per worktree: the loop exits when its pid file no longer names it (a restart or
 # `stop`) or when the worktree is removed. Needs only bash, git, date, base64, nohup;
-# with gh too, slices link to their GitHub PRs, looked up once at the start.
+# with gh too, slices link to their GitHub PRs, looked up about every 35 seconds.
 set -euo pipefail
 
 interval="${FLOW_VIEW_INTERVAL:-3}"
@@ -20,14 +20,33 @@ jstr() { local s="${1//[[:cntrl:]]/}"; s="${s//\\/\\\\}"; printf '%s' "${s//\"/\
 # ---- the background loop: re-exec'd by the launcher below as `flow-view __loop top plans out`
 if [ "${1:-}" = "__loop" ]; then
   top="$2" plans="$3" out="$4"
+  refresh_answer() {
+    if [ -n "$lookup" ] && ! kill -0 "$lookup"; then keep_if_usable; lookup=""; fi
+    if kill -0 "$pause"; then return; fi
+    if [ -n "$lookup" ]; then kill "$lookup"; lookup=""; fi
+    local repo query
+    repo="$(github_repo)"
+    answer="$out/github-${repo/\//+}"                       # named for its repo, so links never show for another; no repo, no such file
+    query="$(pr_query "$repo")"
+    if [ -n "$query" ]; then
+      rm -f "$incoming"                                     # its own file: a killed lookup's leftover child may still hold the last one
+      CLICOLOR_FORCE= GH_FORCE_TTY= gh api --hostname github.com graphql -f query="$query" >"$incoming" &
+      lookup=$!
+    fi
+    sleep 35 &                                              # until the next lookup, and as long as gh gets to answer this one;
+    pause=$!                                                # not the clock, which can run fast or be set back
+  }
+  keep_if_usable() {
+    # gh fails on an answer GitHub gave only in part: that will do until there is a whole one, never instead of it
+    if { wait "$lookup" || [ ! -s "$answer" ]; } && grep -q '"repository":{' "$incoming"; then mv "$incoming" "$answer"; fi
+  }
   slice_status() { (cd "$top" && "$(dirname "${BASH_SOURCE[0]}")/flow-status" --tsv "$plans") 2>/dev/null; }
   pr_query() {
-    local repo branch fields="" n=0
-    repo="$(github_repo)"
+    local repo="$1" branch fields="" n=0
     [ -n "$repo" ] || return 0
     while IFS= read -r branch; do
       [ -n "$branch" ] || continue
-      # parseGithub in flow-view.html reads what this selects
+      # keep_if_usable checks for, and parseGithub in flow-view.html reads, what this selects
       fields+="b$n:pullRequests(headRefName:\"$(jstr "$branch")\",first:10,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number url isCrossRepository headRefName}} "
       n=$((n+1))
     done < <(slice_status | grep '^pr' | cut -f4)
@@ -41,13 +60,10 @@ if [ "${1:-}" = "__loop" ]; then
     printf '%s' "${BASH_REMATCH[4]%.git}"
   }
   echo $$ > "$out/pid"                                      # claim the worktree; an older loop sees this and exits
-  answer="$out/github.$$"
-  trap '{ kill $(jobs -pr); rm -f "$answer"; } 2>/dev/null || :' EXIT
-  query="$(pr_query)"
-  if [ -n "$query" ]; then
-    CLICOLOR_FORCE= GH_FORCE_TTY= gh api --hostname github.com graphql -f query="$query" >"$answer" 2>/dev/null &
-  fi
+  incoming="$out/github.$$" lookup="" pause=""
+  trap '{ kill $(jobs -pr); rm -f "$incoming"; } 2>/dev/null || :' EXIT
   while [ -d "$top/$plans" ] && [ "$(cat "$out/pid" 2>/dev/null)" = "$$" ]; do
+    refresh_answer || :                                     # under ||, no failure in it ends the loop
     {
       # where each PR stands comes from git, not from the files below (see flow-status)
       printf 'window.FLOW_DATA={"t":%s,"worktree":"%s","plans":"%s","git":"%s","github":"%s","files":{' \

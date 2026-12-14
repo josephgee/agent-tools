@@ -21,11 +21,21 @@ nothing is ever committed and `git worktree remove` cleans them up. Needs only `
 `date`, `base64` and `nohup`; the links below also need `gh`, logged in.
 
 **Links to GitHub PRs.** A slice whose branch has a GitHub PR, open, merged or closed, links to it
-from its card in the Slices tab and, for the current slice, from its own tab. flow-view asks GitHub
-once, in one request, when it starts: run it again to pick up a PR opened since. Without `gh`, or
-when GitHub can't be reached, the page works the same with no links. It asks only about `origin`,
-and only when that is on github.com: GitHub Enterprise and SSH host aliases
-(`git@github-work:…`) don't count, and nothing is requested. PRs opened from forks are ignored.
+from its card in the Slices tab and, for the current slice, from its own tab. PRs opened from forks
+are ignored.
+
+flow-view asks only about `origin`, and only when that is on github.com. GitHub Enterprise and SSH
+host aliases (`git@github-work:…`) don't count: nothing is requested. Point `origin` at another repo
+and the old one's links go at the next lookup.
+
+It asks about every 35 seconds, in one request for all slices, so a PR opened while the page is open
+gets its link within a minute and one flow-view stays under 120 requests an hour. (The minute holds
+up to a `FLOW_VIEW_INTERVAL` of about 5; a slower refresh delays links too.)
+
+When GitHub can't be reached, links already found stay, also when you stop or restart flow-view. The
+rest of the page works the same. Without `gh` there are just no links.
+
+A flow-view started before an update keeps running the old version: start it again.
 
 **Where each PR stands comes from git, not from the files.** Agents annotate the ledger and write
 it late, so the page takes each PR's status from what the step itself leaves: its branch
