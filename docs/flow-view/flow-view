@@ -10,22 +10,49 @@
 # and rewrites data.js beside it every FLOW_VIEW_INTERVAL seconds (default 3). Opens the page
 # with `cmux browser open` when cmux is on PATH; otherwise prints the file:// URL to open.
 # One loop per worktree: the loop exits when its pid file no longer names it (a restart or
-# `stop`) or when the worktree is removed. Needs only bash, git, date, base64, nohup.
+# `stop`) or when the worktree is removed. Needs only bash, git, date, base64, nohup;
+# with gh too, slices link to their GitHub PRs, looked up once at the start.
 set -euo pipefail
 
 interval="${FLOW_VIEW_INTERVAL:-3}"
-jstr() { local s="${1//[[:cntrl:]]/}"; s="${s//\\/\\\\}"; printf '%s' "${s//\"/\\\"}"; }   # JS string: control chars dropped
+jstr() { local s="${1//[[:cntrl:]]/}"; s="${s//\\/\\\\}"; printf '%s' "${s//\"/\\\"}"; }   # inside a JS or GraphQL string: control chars dropped
 
 # ---- the background loop: re-exec'd by the launcher below as `flow-view __loop top plans out`
 if [ "${1:-}" = "__loop" ]; then
   top="$2" plans="$3" out="$4"
+  slice_status() { (cd "$top" && "$(dirname "${BASH_SOURCE[0]}")/flow-status" --tsv "$plans") 2>/dev/null; }
+  pr_query() {
+    local repo branch fields="" n=0
+    repo="$(github_repo)"
+    [ -n "$repo" ] || return 0
+    while IFS= read -r branch; do
+      [ -n "$branch" ] || continue
+      # parseGithub in flow-view.html reads what this selects
+      fields+="b$n:pullRequests(headRefName:\"$(jstr "$branch")\",first:10,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number url isCrossRepository headRefName}} "
+      n=$((n+1))
+    done < <(slice_status | grep '^pr' | cut -f4)
+    [ -z "$fields" ] || printf 'query{repository(owner:"%s",name:"%s"){%s}}' "${repo%/*}" "${repo#*/}" "$fields"
+  }
+  github_repo() {
+    local url host='(https://([^/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com(:[0-9]+)?/|ssh://git@ssh\.github\.com:443/)'
+    url="$(git -C "$top" remote get-url origin 2>/dev/null)" || return 0
+    shopt -s nocasematch
+    [[ "$url" =~ ^$host([a-z0-9_-]+/[a-z0-9._-]+)/?$ ]] || return 0
+    printf '%s' "${BASH_REMATCH[4]%.git}"
+  }
   echo $$ > "$out/pid"                                      # claim the worktree; an older loop sees this and exits
+  answer="$out/github.$$"
+  trap '{ kill $(jobs -pr); rm -f "$answer"; } 2>/dev/null || :' EXIT
+  query="$(pr_query)"
+  if [ -n "$query" ]; then
+    CLICOLOR_FORCE= GH_FORCE_TTY= gh api --hostname github.com graphql -f query="$query" >"$answer" 2>/dev/null &
+  fi
   while [ -d "$top/$plans" ] && [ "$(cat "$out/pid" 2>/dev/null)" = "$$" ]; do
     {
       # where each PR stands comes from git, not from the files below (see flow-status)
-      printf 'window.FLOW_DATA={"t":%s,"worktree":"%s","plans":"%s","git":"%s","files":{' \
+      printf 'window.FLOW_DATA={"t":%s,"worktree":"%s","plans":"%s","git":"%s","github":"%s","files":{' \
         "$(date +%s)" "$(jstr "$(basename "$top")")" "$(jstr "$plans")" \
-        "$( (cd "$top" && "$(dirname "${BASH_SOURCE[0]}")/flow-status" --tsv "$plans") 2>/dev/null | base64 | tr -d '\n')"
+        "$(slice_status | base64 | tr -d '\n')" "$(base64 < "$answer" | tr -d '\n')"
       sep=""
       for f in "$top/$plans"/{spec,slices,loop,slice-tdd,handback}-*.md; do
         [ -f "$f" ] || continue
