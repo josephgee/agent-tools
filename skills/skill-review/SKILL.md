@@ -57,6 +57,7 @@ The skill should be organized for clarity, maintainability, and appropriate use 
 - **Orchestration design.** If the skill uses subagents:
   - Is there a clear reason for the orchestration boundary?
   - Are handoff points well-defined (what the subagent receives, what it reports back)?
+  - Can a long-running subagent end early with a progress report instead of its agreed return? Its prompt should name those stops as not-an-end, and the orchestrator should re-send a return that shows progress, a bounded number of times — not count it as a failure or as done.
   - Is the split between orchestrator and worker knowledge appropriate?
   - Could it work without orchestration, and if so, should it?
 - **Progressive disclosure.** Does the skill front-load what's needed and defer details to reference files, or does it dump everything into SKILL.md?

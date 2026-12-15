@@ -253,7 +253,10 @@ pin; a resumed delegate gets that from RED's per-test table instead. The phases 
    `exit: <sha>`, `departure: <what> at <sha>` or `blocked: <what> at <sha>` — with the tree clean
    and committed.
 2. **Back in the main session, read the state file, never the diff.** Re-read the Rules in Force header,
-   and confirm `git status --short` is clean and `HEAD` is the returned sha. If either check fails,
+   and confirm `git status --short` is clean and `HEAD` is the returned sha. A return that is none
+   of the three lines, over a clean tree whose state file shows progress since you sent it (a later
+   phase, or `To fix` entries moved), is a progress report, not an end: send a fresh subagent with
+   the same bundle, at most three times in a row. Without progress, it is a failed check. If either check fails,
    send a fresh subagent once more with the same bundle (it resumes from the state file); a second
    failure stops the slice — tell the user what you found, and do not hand back over a dirty tree.
 3. **Act on the return.**

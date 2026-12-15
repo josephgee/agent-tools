@@ -11,7 +11,9 @@ per [discard.md](discard.md), then start.
 
 ## Stopping and returning
 
-You return exactly one line, and the tree is clean and committed whichever it is:
+You return exactly one line, and the tree is clean and committed whichever it is. These three are
+the only ways to end your turn: some fixes done, a long turn, or a summary that announces the next
+fix is not one — commit and do that fix.
 
 - **`exit: <sha>`** — the job is done, and the slice's tests plus the targeted tests (the existing
   tests nearest the code you changed, picked with the runner's own file or directory filter) are

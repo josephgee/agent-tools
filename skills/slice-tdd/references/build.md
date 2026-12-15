@@ -24,7 +24,9 @@ re-establishes which tests remain red.
 
 ## Stopping and returning
 
-You return exactly one line, and the tree is clean and committed whichever it is:
+You return exactly one line, and the tree is clean and committed whichever it is. These three are
+the only ways to end your turn: a finished phase, a long turn, or a summary that announces the next
+phase is not one — commit and start that phase.
 
 - **`exit: <sha>`** — TIDY is done: the slice's tests and the targeted tests are green.
 - **`departure: <what, and why the design can't hold> at <sha>`** — the implementation needs
