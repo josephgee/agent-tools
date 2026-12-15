@@ -235,7 +235,7 @@ function prStatus(F, nn){
 function githubLink(F, nn){
   const pr = GITHUB_PRS[gitRow(F, nn)?.branch];
   if (!String(pr?.url).startsWith('https://github.com/')) return '';
-  return `<a href="${esc(pr.url)}" target="_blank" rel="noopener">GitHub PR #${esc(pr.number)}</a>`;
+  return `<a href="${esc(pr.url)}" target="_blank" rel="noopener">GitHub PR #${esc(pr.number)}${pr.closed ? ' (closed)' : ''}</a>`;
 }
 function githubChip(F, nn){
   const r = gitRow(F, nn);
@@ -461,21 +461,23 @@ function parseGit(tsv){ // flow-status --tsv: meta / pr / proof lines, tab-separ
   }
   return g;
 }
-function parseGithub(b64, askedB64){ // GitHub's answer to flow-view's pr_query -> {branch: {number, url}, or null when it has none}; absent: unknown
+function parseGithub(b64, askedB64){ // GitHub's answer to flow-view's pr_query -> {branch: {number, url, closed}, or null when it has none}; absent: unknown
   try {
     const byBranch = {}, asked = decode(askedB64 || '').split('\n');
     for (const [alias, branchAnswer] of Object.entries(JSON.parse(decode(b64)).data.repository)) {
       const pr = ourPr(branchAnswer?.nodes), branch = asked[alias.slice(1)];
-      if (pr) byBranch[pr.headRefName] = {number:pr.number, url:pr.url};
+      if (pr) byBranch[pr.headRefName] = {number:pr.number, url:pr.url, closed:pr.closed};
       else if (pr === null && branch) byBranch[branch] = null;
     }
     return byBranch;
   } catch { return {}; }
 }
 const PR_QUERY_FIRST = 10;
-function ourPr(nodes){ // a branch's PRs, newest first -> the newest not from a fork, null when it has none, undefined when unknown
-  const pr = nodes?.find(n => n && !n.isCrossRepository);
-  if (pr) return pr;
+function ourPr(nodes){ // a branch's PRs, newest first -> the one it links to, null when it has none, undefined when unknown
+  const own = nodes?.filter(n => n && !n.isCrossRepository);
+  // no `state` counts as not closed: an answer saved by an earlier flow-view has none, and its links are reused at start
+  const pr = own?.find(n => n.state !== 'CLOSED') ?? own?.[0];
+  if (pr) return {...pr, closed: pr.state === 'CLOSED'};
   const isWholeList = nodes?.length < PR_QUERY_FIRST;
   return isWholeList && nodes.every(n => n) ? null : undefined;
 }

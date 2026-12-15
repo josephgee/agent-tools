@@ -275,7 +275,8 @@ function openPage(now = () => START) {
 }
 
 const links = html => [...html.matchAll(/<a href="([^"]*)"[^>]*>([^<]*)<\/a>/g)].map(([, href, text]) => ({ text, href }));
-const linkTo = number => ({ text: `GitHub PR #${number}`, href: `${ORIGIN}/pull/${number}` });
+const CLOSED = { state: 'CLOSED' }, MERGED = { state: 'MERGED' }, CLOSED_MARK = ' (closed)';
+const linkTo = (number, mark = '') => ({ text: `GitHub PR #${number}${mark}`, href: `${ORIGIN}/pull/${number}` });
 
 const base64 = text => Buffer.from(text).toString('base64');
 const gitLine = (nn, name, code, remote = 'none') => ['pr', 'demo', nn, code === 'none' ? '' : `demo/${nn}-${name}`, code, '', remote, 1, 1, 'a commit', 0, 0, 'none', 0].join('\t');
@@ -350,7 +351,8 @@ for (const [name, { env, ...setup }, first, second] of [
   ['the newest of two', { github: { pulls: [pull(41, 'demo/01-first'), pull(45, 'demo/01-first')] } }, [linkTo(45)], []],
   ["not a fork's newer one", { github: { pulls: [pull(41, 'demo/01-first'), pull(45, 'demo/01-first', FORK)] } }, [linkTo(41)], []],
   ["not a fork's only one", { github: { pulls: [pull(45, 'demo/01-first', FORK), pull(42, 'demo/02-second')] } }, [], [linkTo(42)]],
-  ['merged and closed ones', { github: { pulls: [pull(41, 'demo/01-first', { state: 'MERGED' }), pull(42, 'demo/02-second', { state: 'CLOSED' })] } }, [linkTo(41)], [linkTo(42)]],
+  ['merged and closed ones', { github: { pulls: [pull(41, 'demo/01-first', MERGED), pull(42, 'demo/02-second', CLOSED)] } }, [linkTo(41)], [linkTo(42, CLOSED_MARK)]],
+  ['the newest, marked closed, when all were closed without merging', { github: { pulls: [pull(42, 'demo/02-second', CLOSED), pull(46, 'demo/02-second', CLOSED)] } }, [], [linkTo(46, CLOSED_MARK)]],
   ['one whose branch has a quote in its name', { branches: [QUOTED], github: { pulls: [pull(41, QUOTED)] } }, [linkTo(41)], []],
   ['those in an answer GitHub could only give in part', { github: { does: 'answer in part', pulls: [pull(41, 'demo/01-first')] } }, [linkTo(41)], []],
   ['those in an answer gh was told to colour', { env: { CLICOLOR_FORCE: '1', GH_FORCE_TTY: '100' }, github: { pulls: [pull(41, 'demo/01-first')] } }, [linkTo(41)], []],
@@ -429,7 +431,8 @@ test("the page re-renders when a link arrives, not when an answer that doesn't s
 // ---------- the label of a squashed slice with no GitHub PR ----------
 const NO_PR = 'no GitHub PR yet', UNCHECKED = "couldn't check GitHub";
 const chips = html => [...html.matchAll(/<span class="chip[^"]*">([^<]*)<\/span>/g)].map(([, text]) => text);
-const shown = link => link.href === linkTo(link.text.slice('GitHub PR #'.length)).href ? link.text : `${link.text} at ${link.href}`;
+const unmarked = text => text.endsWith(CLOSED_MARK) ? text.slice(0, -CLOSED_MARK.length) : text;
+const shown = link => link.href === linkTo(unmarked(link.text).match(/^GitHub PR #(.*)$/)[1]).href ? link.text : `${link.text} at ${link.href}`;
 // What each card says about GitHub: its link's text (with the address, if it isn't that PR's on ORIGIN), its message, or both joined by " + ", which no test expects.
 const aboutGithub = page => ['01', '02', '03', '04'].map(nn => [...links(page.card(nn)).map(shown), ...chips(page.card(nn)).filter(text => [NO_PR, UNCHECKED].includes(text))].join(' + '));
 const answerAbout = nodesByBranch => ({ ...answer(...Object.values(nodesByBranch)), asked: base64(Object.keys(nodesByBranch).join('\n')) });
@@ -480,6 +483,31 @@ for (const [name, asked] of [['nothing is said about', undefined], ['none are na
   assert.deepEqual(aboutGithub(page), ['', '', '', '']);
 });
 
+for (const [name, nodes, first] of [
+  ['only one, closed', [pull(41, 'demo/01-first', CLOSED)], 'GitHub PR #41 (closed)'],
+  ['one merged and a newer one closed', [pull(45, 'demo/01-first', CLOSED), pull(41, 'demo/01-first', MERGED)], 'GitHub PR #41'],
+  ['one open and an older one closed', [pull(43, 'demo/01-first'), pull(40, 'demo/01-first', CLOSED)], 'GitHub PR #43'],
+  ['two, both closed', [pull(46, 'demo/01-first', CLOSED), pull(42, 'demo/01-first', CLOSED)], 'GitHub PR #46 (closed)'],
+  ["only a fork's, closed", [pull(48, 'demo/01-first', { ...FORK, ...CLOSED })], NO_PR],
+  ['one with no state, from before the closed mark', [pull(41, 'demo/01-first', { state: undefined })], 'GitHub PR #41'],
+]) test(`slice 01 says what it links to when GitHub has: ${name}`, () => {
+  const page = openPage();
+  page.load(pageData({ status: bothApproved, ...answerAbout({ 'demo/01-first': nodes, 'demo/02-second': [] }) }));
+  assert.deepEqual(aboutGithub(page), [first, NO_PR, '', '']);
+});
+
+test('the page re-renders once when a linked GitHub PR closes, and not when one is merged', () => {
+  const page = openPage();
+  const linked = more => pageData({ status: bothApproved, ...answerAbout({ 'demo/01-first': [pull(41, 'demo/01-first', more)], 'demo/02-second': [] }) });
+  page.load(linked());
+  const first = page.renders();
+  page.load(linked(MERGED));
+  assert.equal(page.renders(), first, 'merged');
+  page.load(linked(CLOSED));
+  assert.equal(page.renders(), first + 1, 'closed');
+  assert.deepEqual(aboutGithub(page), ['GitHub PR #41 (closed)', NO_PR, '', '']);
+});
+
 test("a renamed branch doesn't take over the answer about its old name", () => {
   const page = openPage();
   page.load(pageData({ status: bothApproved.replace('demo/01-first', 'demo/01-renamed'), ...NONE_FOUND }));
@@ -501,6 +529,12 @@ test("when GitHub can't be checked, a slice keeps the link found before and says
   const page = openPage();
   page.load(pageData({ status: bothApproved, ...answer([pull(41, 'demo/01-first')], []), asked: '', githubFailed: true }));
   assert.deepEqual(aboutGithub(page), ['GitHub PR #41', UNCHECKED, '', '']);
+});
+
+test("a closed link stays, and says nothing else, when GitHub can't be checked", () => {
+  const page = openPage();
+  page.load(pageData({ status: bothApproved, ...answer([pull(41, 'demo/01-first', CLOSED)], []), asked: '', githubFailed: true }));
+  assert.deepEqual(aboutGithub(page), ['GitHub PR #41 (closed)', UNCHECKED, '', '']);
 });
 
 test("a failed lookup outweighs an earlier answer that slices have no GitHub PR", () => {
@@ -588,6 +622,11 @@ async function leaveOpen(wt, page, done, what, check = () => {}) {
   } while (!done());
 }
 const times = count => () => --count === 0;
+// Asserts the page showed what was written within a minute of `since`: it had just read when the data was written.
+function withinAMinute(wt, page, since, what) {
+  const seen = wt.now() + page.readsEvery - since;
+  assert.ok(seen <= 60, `${what} after ${seen} s`);
+}
 const keepsLinks = page => () => assert.deepEqual(aboutGithub(page), FOUND_LINKS);
 
 // flow-view finds `pulls` and a page shows them; then, if `restart` says so, it is stopped, `meanwhile` changes GitHub or the repo, and,
@@ -706,8 +745,7 @@ describe('while flow-view runs', { concurrency: true }, () => {
         const [first, second, third, fourth] = aboutGithub(page);
         assert.deepEqual([first, second, [NO_PR, UNCHECKED].includes(third), fourth], ['GitHub PR #41', 'GitHub PR #42', true, '']);
       });
-      const seen = wt.now() + page.readsEvery - stoppedAnswering; // the page had just read when the message was written
-      assert.ok(seen <= 60, `said after ${seen} s`);
+      withinAMinute(wt, page, stoppedAnswering, 'said');
       await leaveOpen(wt, page, () => wt.lookups().length >= before + 2, 'two more lookups',
         () => assert.deepEqual(aboutGithub(page), ['GitHub PR #41', 'GitHub PR #42', UNCHECKED, '']));
       assert.match(page.header(), /^live /);
@@ -799,8 +837,7 @@ describe('at most 120 lookups an hour, and a new link within a minute', { concur
     const { at: opened } = await wt.lookup();
     wt.github({ takes: 10, pulls: [pull(42, 'demo/02-second')] });
     await leaveOpen(wt, page, () => links(page.card('02')).length, "slice 02's link");
-    const seen = wt.now() + page.readsEvery - opened;         // the page had just read when the link was written
-    assert.ok(seen <= 60, `linked after ${seen} s`);
+    withinAMinute(wt, page, opened, 'linked');
   });
 });
 

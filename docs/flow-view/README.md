@@ -20,9 +20,10 @@ The page and its `data.js` live in the worktree's git dir (`.git/worktrees/<name
 nothing is ever committed and `git worktree remove` cleans them up. Needs only `bash`, `git`,
 `date`, `base64` and `nohup`; the links below also need `gh`, logged in.
 
-**Links to GitHub PRs.** A slice whose branch has a GitHub PR, open, merged or closed, links to it
-from its card in the Slices tab and, for the current slice, from its own tab. PRs opened from forks
-are ignored.
+**Links to GitHub PRs.** A slice whose branch has a GitHub PR links to it from its card in the
+Slices tab and, for the current slice, from its own tab: the newest open or merged one, or, when all
+were closed without merging, the newest closed one, marked "(closed)". PRs opened from forks are
+ignored.
 
 **"no GitHub PR yet"** is on the card of every squashed slice that has none, approved or not, pushed
 or not: it's yours to open. Slices not started, being built or already merged don't say it. It needs
