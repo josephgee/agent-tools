@@ -24,6 +24,16 @@ nothing is ever committed and `git worktree remove` cleans them up. Needs only `
 from its card in the Slices tab and, for the current slice, from its own tab. PRs opened from forks
 are ignored.
 
+**"no GitHub PR yet"** is on the card of every squashed slice that has none, approved or not, pushed
+or not: it's yours to open. Slices not started, being built or already merged don't say it. It needs
+an answer from GitHub since flow-view started, and one about that branch, so a branch just cut or
+renamed waits for the next lookup. After a restart the page can show the last run's labels for about
+4 seconds.
+
+flow-view sees only PRs opened into `origin`. If `origin` is your fork and the PR goes to the original
+repo, the slice says "no GitHub PR yet" for good. When the ten newest PRs of a branch name all come
+from forks, the slice shows neither a link nor the label.
+
 flow-view asks only about `origin`, and only when that is on github.com. GitHub Enterprise and SSH
 host aliases (`git@github-work:…`) don't count: nothing is requested. Point `origin` at another repo
 and the old one's links go at the next lookup.
@@ -33,7 +43,7 @@ gets its link within a minute and one flow-view stays under 120 requests an hour
 up to a `FLOW_VIEW_INTERVAL` of about 5; a slower refresh delays links too.)
 
 When GitHub can't be reached, links already found stay, also when you stop or restart flow-view. The
-rest of the page works the same. Without `gh` there are just no links.
+rest of the page works the same. Without `gh` there are just no links and no "no GitHub PR yet".
 
 A flow-view started before an update keeps running the old version: start it again.
 

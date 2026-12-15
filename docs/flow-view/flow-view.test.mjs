@@ -273,7 +273,7 @@ const links = html => [...html.matchAll(/<a href="([^"]*)"[^>]*>([^<]*)<\/a>/g)]
 const linkTo = number => ({ text: `GitHub PR #${number}`, href: `${ORIGIN}/pull/${number}` });
 
 const base64 = text => Buffer.from(text).toString('base64');
-const gitLine = (nn, name, code) => ['pr', 'demo', nn, `demo/${nn}-${name}`, code, '', 'none', 1, 1, 'a commit', 0, 0, 'none', 0].join('\t');
+const gitLine = (nn, name, code, remote = 'none') => ['pr', 'demo', nn, code === 'none' ? '' : `demo/${nn}-${name}`, code, '', remote, 1, 1, 'a commit', 0, 0, 'none', 0].join('\t');
 const STATUS = ['meta\tmain\tdemo/02-second', gitLine('01', 'first', 'approved'), gitLine('02', 'second', 'building')].join('\n');
 const pageData = ({ status = STATUS, ...more } = {}) => `window.FLOW_DATA=${JSON.stringify({
   t: START, worktree: 'wt', plans: 'plans', git: base64(status),
@@ -407,7 +407,7 @@ for (const [name, text] of Object.entries({
   assert.deepEqual(links(page.card('01')), []);
 });
 
-test('the page re-renders when a link arrives, not when GitHub answers without one', () => {
+test("the page re-renders when a link arrives, not when an answer that doesn't say which branches it is about has none", () => {
   const page = openPage();
   page.load(pageData({ github: '' }));
   const first = page.renders();
@@ -416,6 +416,75 @@ test('the page re-renders when a link arrives, not when GitHub answers without o
   page.load(pageData(answer([pull(41, 'demo/01-first')], [])));
   assert.equal(page.renders(), first + 1, 'an answer with one');
   assert.deepEqual(links(page.card('01')), [linkTo(41)]);
+});
+
+// ---------- the label of a squashed slice with no GitHub PR ----------
+const says = html => [...html.matchAll(/<span class="chip[^"]*">([^<]*)<\/span>/g)].some(([, text]) => text === 'no GitHub PR yet');
+const labelled = page => ['01', '02', '03', '04'].filter(nn => says(page.card(nn)));
+const answerAbout = nodesByBranch => ({ ...answer(...Object.values(nodesByBranch)), asked: base64(Object.keys(nodesByBranch).join('\n')) });
+const bothApproved = [gitLine('01', 'first', 'approved'), gitLine('02', 'second', 'approved')].join('\n');
+const NONE_FOUND = answerAbout({ 'demo/01-first': [], 'demo/02-second': [] });
+
+test("the label sits after the status on a squashed slice's card", () => {
+  const page = openPage();
+  page.load(pageData({ status: gitLine('01', 'first', 'squashed'), ...NONE_FOUND }));
+  assert.match(page.card('01'), /squashed — your review<\/span>\s*<span class="chip you">no GitHub PR yet<\/span>/);
+});
+
+for (const [code, expected] of Object.entries({ none: false, cut: false, building: false, squashed: true, approved: true, merged: false }))
+  for (const remote of code === 'none' ? ['none'] : ['none', 'sync', 'differs']) test(`the card of a slice with status ${code} and remote ${remote} ${expected ? 'says' : "doesn't say"} it has no GitHub PR`, () => {
+    const page = openPage();
+    page.load(pageData({ status: [gitLine('01', 'first', code, remote), gitLine('02', 'second', 'approved')].join('\n'), ...NONE_FOUND }));
+    assert.deepEqual(labelled(page), expected ? ['01', '02'] : ['02']);
+  });
+
+test("the current slice's tab doesn't say it has no GitHub PR, though its card does", () => {
+  const page = openPage();
+  page.load(pageData({ status: gitLine('01', 'first', 'squashed'), ...NONE_FOUND }));
+  assert.deepEqual(labelled(page), ['01']);
+  assert.match(page.currentSlice(), /PR 01 · first/);
+  assert.doesNotMatch(page.currentSlice(), /no GitHub PR yet/);
+});
+
+const forks = count => Array.from({ length: count }, (_, i) => pull(50 + i, 'demo/01-first', FORK));
+for (const [name, nodes, expected, number] of [
+  ['it has none', [], ['01', '02']],
+  ['it has one', [pull(41, 'demo/01-first')], ['02'], 41],
+  ['it has one newer than a fork\'s', [pull(41, 'demo/01-first'), ...forks(1)], ['02'], 41],
+  ['it has nine, all from forks', forks(9), ['01', '02']],
+  ['it has ten or more, the newest ten from forks', forks(10), ['02']],
+  ['nothing', null, ['02']],
+  ['it has one it gives no details of', [null], ['02']],
+  ["it has a fork's and one it gives no details of", [...forks(1), null], ['02']],
+]) test(`slices say they have no GitHub PR when GitHub answers of the first that ${name}`, () => {
+  const page = openPage();
+  page.load(pageData({ status: bothApproved, ...answerAbout({ 'demo/02-second': [], 'demo/01-first': nodes }) }));
+  assert.deepEqual(labelled(page), expected);
+  assert.deepEqual(links(page.card('01')), number ? [linkTo(number)] : []);
+});
+
+for (const [name, asked] of [['nothing is said about', undefined], ['none are named of', '']]) test(`no slice says it has no GitHub PR when ${name} the branches asked about`, () => {
+  const page = openPage();
+  page.load(pageData({ status: bothApproved, ...NONE_FOUND }));
+  assert.deepEqual(labelled(page), ['01', '02']);
+  page.load(pageData({ status: bothApproved, ...NONE_FOUND, asked }));
+  assert.deepEqual(labelled(page), []);
+});
+
+test("a renamed branch doesn't take over the answer about its old name", () => {
+  const page = openPage();
+  page.load(pageData({ status: bothApproved.replace('demo/01-first', 'demo/01-renamed'), ...NONE_FOUND }));
+  assert.deepEqual(labelled(page), ['02']);
+});
+
+test('the page re-renders once when GitHub answers that slices have no GitHub PR, not when it says so again', () => {
+  const page = openPage();
+  page.load(pageData({ status: bothApproved, github: '', asked: '' }));
+  const first = page.renders();
+  page.load(pageData({ status: bothApproved, ...NONE_FOUND }));
+  assert.equal(page.renders(), first + 1, 'the first answer');
+  page.load(pageData({ status: bothApproved, ...NONE_FOUND }));
+  assert.equal(page.renders(), first + 1, 'the same answer again');
 });
 
 test('a link only ever goes to github.com, with its address escaped', () => {
@@ -488,6 +557,16 @@ async function leaveOpen(wt, page, done, what, check = () => {}) {
 const times = count => () => --count === 0;
 const keepsLinks = page => () => assert.deepEqual(linksBySlice(page), FOUND_LINKS);
 
+// flow-view finds `pulls` and a page shows them; then, if `restart` says so, it is stopped, `meanwhile` changes GitHub or the repo, and,
+// with `restart`, it is started again and a new page is opened. `asked`: the lookups made before `meanwhile`.
+async function afterLinks(t, { pulls, meanwhile, restart }) {
+  const wt = worktree(t, { github: { pulls } }), linked = await linkedPage(wt), asked = wt.lookups().length;
+  if (restart === 'stopped and started') await wt.stop();
+  meanwhile(wt);
+  if (restart) await wt.start();
+  return { wt, linked, asked, page: restart ? openPage(wt.now) : linked };
+}
+
 describe('while flow-view runs', { concurrency: true }, () => {
   test('a GitHub PR opened while flow-view runs gets its link at the next lookup', async t => {
     const wt = worktree(t), page = await linkedPage(wt);
@@ -496,6 +575,74 @@ describe('while flow-view runs', { concurrency: true }, () => {
     await leaveOpen(wt, page, () => links(page.card('02')).length, "slice 02's link");
     assert.deepEqual(linksBySlice(page), [[], [linkTo(42)], [], []]);
     assert.equal(wt.lookups().length, 2);
+  });
+
+  test("a squashed slice says it has no GitHub PR, until it has one", async t => {
+    const wt = worktree(t), page = await linkedPage(wt);
+    assert.deepEqual(labelled(page), ['01', '02']);
+    wt.git('reset', '-q', '--soft', 'demo/02-second');
+    wt.commit('third slice, squashed');
+    await leaveOpen(wt, page, () => labelled(page).includes('03'), "slice 03's label");
+    wt.github({ pulls: [pull(42, 'demo/02-second')] });
+    await leaveOpen(wt, page, () => links(page.card('02')).length, "slice 02's link");
+    assert.deepEqual(labelled(page), ['01', '03']);
+    assert.deepEqual(linksBySlice(page), [[], [linkTo(42)], [], []]);
+  });
+
+  test('no slice says it has no GitHub PR before GitHub has answered', async t => {
+    const wt = worktree(t, { github: { takes: 15 } }), page = openPage(wt.now);
+    await wt.start();
+    page.load(wt.data());
+    assert.deepEqual(labelled(page), []);
+    await leaveOpen(wt, page, () => labelled(page).length, 'a label', () => { if (wt.now() < START + 15) assert.deepEqual(labelled(page), []); });
+    assert.deepEqual(labelled(page), ['01', '02']);
+  });
+
+  test('when GitHub first answers in part, only the slices it answered about say they have no GitHub PR', async t => {
+    const wt = worktree(t, { github: { does: 'answer in part' } }), page = await linkedPage(wt);
+    assert.deepEqual(labelled(page), ['01']);
+  });
+
+  test('a slice whose branch has a quote and a non-ASCII letter in its name says it has no GitHub PR', async t => {
+    const wt = worktree(t, { branches: ['demo/01-say"hé"', 'demo/02-second'] }), page = await linkedPage(wt);
+    assert.deepEqual(labelled(page), ['01']);
+  });
+
+  test("a slice whose GitHub PR may be hidden behind newer ones from forks doesn't say it has none", async t => {
+    const wt = worktree(t, { github: { pulls: [pull(41, 'demo/01-first'), ...forks(10)] } }), page = await linkedPage(wt);
+    assert.deepEqual([labelled(page), links(page.card('01'))], [['02'], []]);
+  });
+
+  test('every slice has the right label or link once a branch is cut between two others', async t => {
+    const wt = worktree(t, { branches: ['demo/01-first', 'demo/03-third', 'demo/04-fourth'] }), page = await linkedPage(wt);
+    assert.deepEqual(labelled(page), ['03']);                 // 01 counts as approved once 02's branch is cut
+    wt.git('checkout', '-q', 'demo/01-first');
+    wt.cut('demo/02-second');
+    wt.github({ takes: 10, pulls: [pull(42, 'demo/02-second')] });
+    await leaveOpen(wt, page, () => links(page.card('02')).length, "slice 02's link", () => assert.deepEqual(labelled(page), ['01', '03']));
+    assert.deepEqual(linksBySlice(page), [[], [linkTo(42)], [], []]);
+  });
+
+  test('every slice has the right label or link once a branch is cut during a lookup', async t => {
+    const wt = worktree(t, { branches: ['demo/01-first', 'demo/03-third', 'demo/04-fourth'], github: { takes: 10, pulls: [pull(43, 'demo/03-third')] } }), page = openPage(wt.now);
+    await wt.start();
+    await wt.lookup();
+    wt.git('checkout', '-q', 'demo/01-first');
+    wt.cut('demo/02-second');
+    await leaveOpen(wt, page, () => links(page.card('03')).length, "slice 03's link", () => assert.deepEqual(labelled(page).filter(nn => nn !== '01'), []));
+    assert.deepEqual([labelled(page), linksBySlice(page)], [['01'], [[], [], [linkTo(43)], []]]);
+  });
+
+  test("no slice says it has no GitHub PR when origin moves back to a repo that can't be asked again", async t => {
+    const wt = worktree(t, { github: { pulls: [pull(42, 'demo/02-second')] } }), page = await linkedPage(wt);
+    wt.git('remote', 'set-url', 'origin', OTHER_REPO);
+    wt.github({});
+    await leaveOpen(wt, page, () => labelled(page).length === 2, "the other repo's labels");
+    wt.git('remote', 'set-url', 'origin', ORIGIN);
+    wt.github({ does: 'fail' });
+    await leaveOpen(wt, page, () => links(page.card('02')).length, "the first repo's link");
+    assert.deepEqual(labelled(page), []);
+    await leaveOpen(wt, page, times(3), 'three loads', () => assert.deepEqual(labelled(page), []));
   });
 
   test('links come from a lookup that takes longer than a tick', async t => {
@@ -514,10 +661,7 @@ describe('while flow-view runs', { concurrency: true }, () => {
 
   for (const does of ['fail', 'hang', 'print nothing', 'print garbage', 'find no repository', 'break off halfway', 'answer in part'])
     test(`links stay when gh starts to ${does}, and a new one comes once it answers`, async t => {
-      const wt = worktree(t, { github: { pulls: FOUND } }), page = await linkedPage(wt);
-      const before = wt.lookups().length;
-      wt.github({ does, pulls: FOUND });
-      wt.commit('third slice goes on');
+      const { wt, page, asked: before } = await afterLinks(t, { pulls: FOUND, meanwhile: wt => { wt.github({ does, pulls: FOUND }); wt.commit('third slice goes on'); } });
       await leaveOpen(wt, page, () => wt.lookups().length >= before + 2, 'two more lookups', keepsLinks(page));
       assert.match(page.header(), /^live /);
       assert.match(page.card('03'), /building — 2 commits/);
@@ -586,16 +730,23 @@ describe('at most 120 lookups an hour, and a new link within a minute', { concur
 });
 
 describe('links found in an earlier run', { concurrency: true }, () => {
-  const restarts = { 'started again': () => {}, 'stopped and started': wt => wt.stop() };
-  for (const [how, before] of Object.entries(restarts)) test(`stay when flow-view is ${how} while GitHub can't be reached`, async t => {
-    const wt = worktree(t, { github: { pulls: FOUND } });
-    await linkedPage(wt);
-    wt.github({ does: 'fail' });
-    const asked = wt.lookups().length, page = openPage(wt.now);
-    await before(wt);
-    await wt.start();
+  for (const how of ['started again', 'stopped and started']) test(`stay when flow-view is ${how} while GitHub can't be reached`, async t => {
+    const { wt, page, asked } = await afterLinks(t, { pulls: FOUND, restart: how, meanwhile: wt => wt.github({ does: 'fail' }) });
     await wt.lookupsAfter(asked);
     await leaveOpen(wt, page, times(3), 'three loads', keepsLinks(page));
+  });
+
+  for (const does of ['fail', 'hang', 'answer in part', 'print garbage']) test(`don't make a slice say it has no GitHub PR in the next run while its gh can only ${does}`, async t => {
+    const pulls = [pull(42, 'demo/02-second')];
+    const { wt, linked, page, asked } = await afterLinks(t, { pulls, restart: 'stopped and started', meanwhile: wt => wt.github({ does, pulls }) });
+    assert.deepEqual(labelled(linked), ['01']);
+    page.load(wt.data());
+    const keepsLinkOnly = () => assert.deepEqual([labelled(page), links(page.card('02'))], [[], [linkTo(42)]]);
+    keepsLinkOnly();
+    await leaveOpen(wt, page, () => wt.lookups().length >= asked + 2, 'two more lookups', keepsLinkOnly);
+    wt.github({ pulls });
+    await leaveOpen(wt, page, () => labelled(page).length, "slice 01's label");
+    assert.deepEqual([labelled(page), links(page.card('02'))], [['01'], [linkTo(42)]]);
   });
 
   test("starting flow-view again during a lookup ends the one it replaces, and shows what the new one's first lookup finds", async t => {
@@ -608,12 +759,7 @@ describe('links found in an earlier run', { concurrency: true }, () => {
   });
 
   test('are gone when origin is another GitHub repo', async t => {
-    const wt = worktree(t, { github: { pulls: FOUND } }), page = openPage(wt.now);
-    await linkedPage(wt);
-    await wt.stop();
-    wt.git('remote', 'set-url', 'origin', OTHER_REPO);
-    wt.github({ does: 'fail' });
-    await wt.start();
+    const { wt, page } = await afterLinks(t, { pulls: FOUND, restart: 'stopped and started', meanwhile: wt => { wt.git('remote', 'set-url', 'origin', OTHER_REPO); wt.github({ does: 'fail' }); } });
     page.load(wt.data());
     assert.deepEqual(linksBySlice(page), [[], [], [], []]);
   });

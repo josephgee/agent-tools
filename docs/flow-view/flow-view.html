@@ -220,6 +220,7 @@ function gitRow(F, nn){
   const rows = (GIT?.prs || []).filter(r => r.nn === nn);
   return rows.find(r => pr && r.branch.endsWith(`/${nn}-${pr.slug}`)) || rows.find(r => r.prefix === F.plan?.slug);
 }
+const isSquashedOrApproved = r => ['squashed', 'approved'].includes(r?.code);
 function prStatus(F, nn){
   const r = gitRow(F, nn);
   if (!r) return {cls:'todo', label:'not started'};
@@ -235,6 +236,10 @@ function githubLink(F, nn){
   const pr = GITHUB_PRS[gitRow(F, nn)?.branch];
   if (!String(pr?.url).startsWith('https://github.com/')) return '';
   return `<a href="${esc(pr.url)}" target="_blank" rel="noopener">GitHub PR #${esc(pr.number)}</a>`;
+}
+function noGithubPrChip(F, nn){
+  const r = gitRow(F, nn);
+  return isSquashedOrApproved(r) && GITHUB_PRS[r.branch] === null ? '<span class="chip you">no GitHub PR yet</span>' : '';
 }
 function currentPR(F){
   const prs = F.plan?.prs || [];
@@ -382,7 +387,7 @@ function pane(F, tab, cur){
     return `<div class="card"><h2>Feature · plan ${esc(p.status)}</h2>${inline(p.feature)}</div>` +
       p.prs.map(pr=>{
         const s = prStatus(F,pr.nn), l = F.ledger?.prs[pr.nn];
-        return `<div class="pr ${pr.nn===cur?'now':''}"><h3>PR ${pr.nn} · ${esc(pr.slug)} <span class="chip ${s.cls}">${esc(s.label)}</span> ${githubLink(F,pr.nn)}
+        return `<div class="pr ${pr.nn===cur?'now':''}"><h3>PR ${pr.nn} · ${esc(pr.slug)} <span class="chip ${s.cls}">${esc(s.label)}</span> ${githubLink(F,pr.nn)}${noGithubPrChip(F,pr.nn)}
           ${l?.strategy?`<span class="chip todo">${esc(l.strategy)}</span>`:''}</h3>
           <div>${inline(pr.behavior)}</div>
           <div class="eg">Advances: ${pr.advances.length?pr.advances.map(a=>`<span class="chip ${acStatus(F,a).cls}">${a}</span>`).join(' '):'none'}
@@ -433,7 +438,7 @@ function pane(F, tab, cur){
 
 // ---------- loading ----------
 // ./flow-view rewrites data.js beside this page every few seconds:
-// window.FLOW_DATA = {t: <unix s>, worktree, plans, git: <base64 of flow-status --tsv>, github: <base64 of GitHub's answer, or ''>, files: {name: {m: <mtime ms>, b: <base64>}}}
+// window.FLOW_DATA = {t: <unix s>, worktree, plans, git: <base64 of flow-status --tsv>, github: <base64 of GitHub's answer, or ''>, asked: <base64 of the branches that answer is about, line N being alias bN's; '' until GitHub has answered since flow-view started>, files: {name: {m: <mtime ms>, b: <base64>}}}
 let WT = '', LAST_SIG = null;
 const decode = b => new TextDecoder().decode(Uint8Array.from(atob(b), c => c.charCodeAt(0)));
 function unreadable(name, x){ // a file that exists but parsed to nothing: the format moved
@@ -454,15 +459,23 @@ function parseGit(tsv){ // flow-status --tsv: meta / pr / proof lines, tab-separ
   }
   return g;
 }
-function parseGithub(b64){ // GitHub's answer to flow-view's pr_query -> {branch: {number, url}}
+function parseGithub(b64, askedB64){ // GitHub's answer to flow-view's pr_query -> {branch: {number, url}, or null when it has none}; absent: unknown
   try {
-    const byBranch = {};
-    for (const branchAnswer of Object.values(JSON.parse(decode(b64)).data.repository)) {
-      const pr = branchAnswer?.nodes?.find(n => n && !n.isCrossRepository);
+    const byBranch = {}, asked = decode(askedB64 || '').split('\n');
+    for (const [alias, branchAnswer] of Object.entries(JSON.parse(decode(b64)).data.repository)) {
+      const pr = ourPr(branchAnswer?.nodes), branch = asked[alias.slice(1)];
       if (pr) byBranch[pr.headRefName] = {number:pr.number, url:pr.url};
+      else if (pr === null && branch) byBranch[branch] = null;
     }
     return byBranch;
   } catch { return {}; }
+}
+const PR_QUERY_FIRST = 10;
+function ourPr(nodes){ // a branch's PRs, newest first -> the newest not from a fork, null when it has none, undefined when unknown
+  const pr = nodes?.find(n => n && !n.isCrossRepository);
+  if (pr) return pr;
+  const isWholeList = nodes?.length < PR_QUERY_FIRST;
+  return isWholeList && nodes.every(n => n) ? null : undefined;
 }
 function ingest(D){
   const files = {}; MTIMES = {}; WARN = [];
@@ -495,7 +508,7 @@ function poll(){
     meta.textContent = stale ? `flow-view stopped ${ago(D.t * 1000)}: rerun it` : `live · ${D.plans}`;
     meta.classList.toggle('warn', stale);
     GIT = D.git ? parseGit(decode(D.git)) : null;
-    GITHUB_PRS = parseGithub(D.github);
+    GITHUB_PRS = parseGithub(D.github, D.asked);
     const sig = JSON.stringify([D.git, GITHUB_PRS, Object.entries(D.files).map(([n, f]) => [n, f.m])]);
     if (sig !== LAST_SIG) {
       try { ingest(D); LAST_SIG = sig; }

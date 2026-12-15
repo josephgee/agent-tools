@@ -24,13 +24,14 @@ if [ "${1:-}" = "__loop" ]; then
     if [ -n "$lookup" ] && ! kill -0 "$lookup"; then keep_if_usable; lookup=""; fi
     if kill -0 "$pause"; then return; fi
     if [ -n "$lookup" ]; then kill "$lookup"; lookup=""; fi
-    local repo query
+    local repo was="$answer"
     repo="$(github_repo)"
     answer="$out/github-${repo/\//+}"                       # named for its repo, so links never show for another; no repo, no such file
-    query="$(pr_query "$repo")"
-    if [ -n "$query" ]; then
+    [ "$answer" = "$was" ] || asked=""
+    asking="$(slice_branches)"
+    if [ -n "$repo" ] && [ -n "$asking" ]; then
       rm -f "$incoming"                                     # its own file: a killed lookup's leftover child may still hold the last one
-      CLICOLOR_FORCE= GH_FORCE_TTY= gh api --hostname github.com graphql -f query="$query" >"$incoming" &
+      CLICOLOR_FORCE= GH_FORCE_TTY= gh api --hostname github.com graphql -f query="$(pr_query "$repo" "$asking")" >"$incoming" &
       lookup=$!
     fi
     sleep 35 &                                              # until the next lookup, and as long as gh gets to answer this one;
@@ -38,19 +39,20 @@ if [ "${1:-}" = "__loop" ]; then
   }
   keep_if_usable() {
     # gh fails on an answer GitHub gave only in part: that will do until there is a whole one, never instead of it
-    if { wait "$lookup" || [ ! -s "$answer" ]; } && grep -q '"repository":{' "$incoming"; then mv "$incoming" "$answer"; fi
+    if { wait "$lookup" || [ ! -s "$answer" ]; } && grep -q '"repository":{' "$incoming"; then
+      mv "$incoming" "$answer" && asked="$asking"
+    fi
   }
   slice_status() { (cd "$top" && "$(dirname "${BASH_SOURCE[0]}")/flow-status" --tsv "$plans") 2>/dev/null; }
+  slice_branches() { slice_status | grep '^pr' | cut -f4 | grep .; }
   pr_query() {
-    local repo="$1" branch fields="" n=0
-    [ -n "$repo" ] || return 0
+    local repo="$1" branches="$2" branch fields="" n=0
     while IFS= read -r branch; do
-      [ -n "$branch" ] || continue
       # keep_if_usable checks for, and parseGithub in flow-view.html reads, what this selects
       fields+="b$n:pullRequests(headRefName:\"$(jstr "$branch")\",first:10,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number url isCrossRepository headRefName}} "
       n=$((n+1))
-    done < <(slice_status | grep '^pr' | cut -f4)
-    [ -z "$fields" ] || printf 'query{repository(owner:"%s",name:"%s"){%s}}' "${repo%/*}" "${repo#*/}" "$fields"
+    done <<< "$branches"
+    printf 'query{repository(owner:"%s",name:"%s"){%s}}' "${repo%/*}" "${repo#*/}" "$fields"
   }
   github_repo() {
     local url host='(https://([^/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com(:[0-9]+)?/|ssh://git@ssh\.github\.com:443/)'
@@ -60,15 +62,15 @@ if [ "${1:-}" = "__loop" ]; then
     printf '%s' "${BASH_REMATCH[4]%.git}"
   }
   echo $$ > "$out/pid"                                      # claim the worktree; an older loop sees this and exits
-  incoming="$out/github.$$" lookup="" pause=""
+  incoming="$out/github.$$" lookup="" pause="" answer="" asking="" asked=""
   trap '{ kill $(jobs -pr); rm -f "$incoming"; } 2>/dev/null || :' EXIT
   while [ -d "$top/$plans" ] && [ "$(cat "$out/pid" 2>/dev/null)" = "$$" ]; do
     refresh_answer || :                                     # under ||, no failure in it ends the loop
     {
       # where each PR stands comes from git, not from the files below (see flow-status)
-      printf 'window.FLOW_DATA={"t":%s,"worktree":"%s","plans":"%s","git":"%s","github":"%s","files":{' \
+      printf 'window.FLOW_DATA={"t":%s,"worktree":"%s","plans":"%s","git":"%s","github":"%s","asked":"%s","files":{' \
         "$(date +%s)" "$(jstr "$(basename "$top")")" "$(jstr "$plans")" \
-        "$(slice_status | base64 | tr -d '\n')" "$(base64 < "$answer" | tr -d '\n')"
+        "$(slice_status | base64 | tr -d '\n')" "$(base64 < "$answer" | tr -d '\n')" "$(printf '%s' "$asked" | base64 | tr -d '\n')"
       sep=""
       for f in "$top/$plans"/{spec,slices,loop,slice-tdd,handback}-*.md; do
         [ -f "$f" ] || continue
