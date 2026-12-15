@@ -42,8 +42,11 @@ It asks about every 35 seconds, in one request for all slices, so a PR opened wh
 gets its link within a minute and one flow-view stays under 120 requests an hour. (The minute holds
 up to a `FLOW_VIEW_INTERVAL` of about 5; a slower refresh delays links too.)
 
-When GitHub can't be reached, links already found stay, also when you stop or restart flow-view. The
-rest of the page works the same. Without `gh` there are just no links and no "no GitHub PR yet".
+**"couldn't check GitHub"** takes the place of "no GitHub PR yet" when the last lookup got less than a
+whole answer: GitHub unreachable, `gh` logged out or missing, an error, or no answer within 10
+seconds. It shows within a minute of GitHub going away, and gives way at the next whole answer.
+Links already found stay, also when you stop or restart flow-view, and the rest of the page works the
+same. Before the first lookup ends, a slice says neither.
 
 A flow-view started before an update keeps running the old version: start it again.
 
