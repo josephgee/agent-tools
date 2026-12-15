@@ -214,7 +214,8 @@ function phasesFor(mode){
   return p;
 }
 // Where a PR stands comes from git (flow-status --tsv): branches, commits, the remote, suite status
-// files. Agents annotate the ledger and write it late; a commit or a branch is the step itself.
+// files; and from GitHub, whether its open PR is approved. Agents annotate the ledger and write it
+// late; a commit or a branch is the step itself.
 function gitRow(F, nn){
   const pr = F.plan?.prs.find(p => p.nn === nn);
   const rows = (GIT?.prs || []).filter(r => r.nn === nn);
@@ -223,7 +224,7 @@ function gitRow(F, nn){
 const isSquashedOrApproved = r => ['squashed', 'approved'].includes(r?.code);
 function prStatus(F, nn){
   const r = gitRow(F, nn);
-  if (!r || r.code === 'none') return {cls:'todo', label:'not started'};   // code none: no branch cut yet (flow-status's header lists the codes)
+  if (!r || r.code === 'none') return {cls:'todo', label:'not started'};   // a row's code is flow-status's (its header lists them), raised to approved by raiseApproved; none: no branch cut yet
   const pushed = r.remote !== 'none';
   if (r.code === 'merged') return {cls:'done', label:`merged into ${GIT.base}`, r};
   if (r.code === 'approved') return {cls:'done', label:`approved${pushed?' · pushed':''}`, r};
@@ -467,12 +468,16 @@ function parseGit(tsv){ // flow-status --tsv: meta / pr / proof lines, tab-separ
   }
   return g;
 }
-function parseGithub(b64, askedB64){ // GitHub's answer to flow-view's pr_query -> {branch: {number, url, closed}, or null when it has none}; absent: unknown
+function raiseApproved(git, prs){ // git's rows -> the same, a row's code raised to approved by an approval on its open GitHub PR; merged still wins
+  for (const r of git.prs) if (r.code !== 'merged' && prs[r.branch]?.approved) r.code = 'approved';
+  return git;
+}
+function parseGithub(b64, askedB64){ // GitHub's answer to flow-view's pr_query -> {branch: {number, url, closed, approved}, or null when it has none}; absent: unknown
   try {
     const byBranch = {}, asked = decode(askedB64 || '').split('\n');
     for (const [alias, branchAnswer] of Object.entries(JSON.parse(decode(b64)).data.repository)) {
       const pr = ourPr(branchAnswer?.nodes), branch = asked[alias.slice(1)];
-      if (pr) byBranch[pr.headRefName] = {number:pr.number, url:pr.url, closed:pr.closed};
+      if (pr) byBranch[pr.headRefName] = {number:pr.number, url:pr.url, closed:pr.closed, approved:isApproved(pr)};
       else if (pr === null && branch) byBranch[branch] = null;
     }
     return byBranch;
@@ -486,6 +491,13 @@ function ourPr(nodes){ // a branch's PRs, newest first -> the one it links to, n
   if (pr) return {...pr, closed: pr.state === 'CLOSED'};
   const isWholeList = nodes?.length < PR_QUERY_FIRST;
   return isWholeList && nodes.every(n => n) ? null : undefined;
+}
+function isApproved(pr){ // a PR from GitHub's answer -> whether it is open and approved
+  if (pr.state !== 'OPEN') return false;                  // a closed or merged PR approves nothing
+  if (pr.reviewDecision !== null) return pr.reviewDecision === 'APPROVED';   // the review rule's own verdict; undefined in an answer saved by an earlier flow-view, which didn't ask
+  // null: the repo has no rule requiring reviews, so GitHub gives no verdict; go by each writer's latest
+  const states = (pr.latestOpinionatedReviews?.nodes || []).map(n => n?.state);
+  return states.includes('APPROVED') && !states.includes('CHANGES_REQUESTED');
 }
 function ingest(D){
   const files = {}; MTIMES = {}; WARN = [];
@@ -517,8 +529,8 @@ function poll(){
     const meta = $('#readAt');
     meta.textContent = stale ? `flow-view stopped ${ago(D.t * 1000)}: rerun it` : `live · ${D.plans}`;
     meta.classList.toggle('warn', stale);
-    GIT = D.git ? parseGit(decode(D.git)) : null;
     GITHUB_PRS = parseGithub(D.github, D.asked);
+    GIT = D.git ? raiseApproved(parseGit(decode(D.git)), GITHUB_PRS) : null;
     GITHUB_FAILED = D.githubFailed === true;
     const sig = JSON.stringify([D.git, GITHUB_PRS, GITHUB_FAILED, Object.entries(D.files).map(([n, f]) => [n, f.m])]);
     if (sig !== LAST_SIG) {

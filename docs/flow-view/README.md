@@ -52,9 +52,15 @@ seconds. It shows within a minute of GitHub going away, and gives way at the nex
 Links already found stay, also when you stop or restart flow-view, and the rest of the page works the
 same. Before the first lookup ends, a slice says neither.
 
+**"approved"** is also on a slice whose open GitHub PR is approved, whatever git says short of
+merged, from the next lookup on: by the repo's review rule, or, with no rule, when some writer's
+latest review approves and none requests changes. The slice is then done, not current. A closed PR
+approves nothing, and a later "request changes" takes it back. "· pushed" still comes from git's
+remote, as for slices git calls approved.
+
 A flow-view started before an update keeps running the old version: start it again.
 
-**Where each PR stands comes from git, not from the files.** Agents annotate the ledger and write
+**Where each PR stands comes from git and GitHub's approval, not from the files.** Agents annotate the ledger and write
 it late, so the page takes each PR's status from what the step itself leaves: its branch
 (`<feature-slug>/NN-…`), its commits (the last `slice-tdd:` one gives the phase), the remote, a
 suite run's `status` file (the boundary starts one right after the squash), whether a state file or

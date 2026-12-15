@@ -62,7 +62,7 @@ if [ "${1:-}" = "__loop" ]; then
     local repo="$1" branches="$2" branch fields="" n=0
     while IFS= read -r branch; do
       # lookup_ended checks for, and parseGithub in flow-view.html reads, what this selects
-      fields+="b$n:pullRequests(headRefName:\"$(jstr "$branch")\",first:10,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number url isCrossRepository headRefName state}} "
+      fields+="b$n:pullRequests(headRefName:\"$(jstr "$branch")\",first:10,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number url isCrossRepository headRefName state reviewDecision latestOpinionatedReviews(first:100,writersOnly:true){nodes{state}}}} "
       n=$((n+1))
     done <<< "$branches"
     printf 'query{repository(owner:"%s",name:"%s"){%s}}' "${repo%/*}" "${repo#*/}" "$fields"
@@ -80,7 +80,7 @@ if [ "${1:-}" = "__loop" ]; then
   while [ -d "$top/$plans" ] && [ "$(cat "$out/pid" 2>/dev/null)" = "$$" ]; do
     refresh_answer || :                                     # under ||, no failure in it ends the loop
     {
-      # where each PR stands comes from git, not from the files below (see flow-status)
+      # where each PR stands comes from git (see flow-status) and GitHub's approval, not from the files below
       printf 'window.FLOW_DATA={"t":%s,"worktree":"%s","plans":"%s","git":"%s","github":"%s","asked":"%s","githubFailed":%s,"files":{' \
         "$(date +%s)" "$(jstr "$(basename "$top")")" "$(jstr "$plans")" \
         "$(slice_status | base64 | tr -d '\n')" "$(base64 < "$answer" | tr -d '\n')" "$(printf '%s' "$asked" | base64 | tr -d '\n')" "$failed"

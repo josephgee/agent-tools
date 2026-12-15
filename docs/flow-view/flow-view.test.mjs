@@ -63,7 +63,7 @@ function fakeGh(require) {
     };
     const value = () => tokens[0] === '{' ? Object.fromEntries(list(/^{$/, pair, /^}$/))
       : tokens[0] === '[' ? list(/^\[$/, value, /^]$/)
-      : tokens[0]?.startsWith('"') ? JSON.parse(tokens.shift()) : name();
+      : tokens[0]?.startsWith('"') || /^(true|false)$/.test(tokens[0]) ? JSON.parse(tokens.shift()) : name();
     const pair = () => { const key = name(); take(/^:$/); return [key, value()]; };
     const field = () => {
       const alias = name();
@@ -82,7 +82,7 @@ function fakeGh(require) {
       if (!(called in from)) reject(`no field ${called}`);
       if (alias in selected) reject(`${alias} selected twice`);
       const value = typeof from[called] === 'function' ? from[called](args) : from[called];
-      if ((typeof value === 'object') !== !!inner) reject(`wrong selection on ${called}`);
+      if ((typeof value === 'object' && value !== null) !== !!inner) reject(`wrong selection on ${called}`);
       selected[alias] = !inner ? value : Array.isArray(value) ? value.map(v => select(inner, v)) : select(inner, value);
     }
     return selected;
@@ -91,7 +91,16 @@ function fakeGh(require) {
     if (!(first >= 1 && first <= 100)) reject('first must be 1 to 100');
     if (orderBy.field !== 'CREATED_AT' || Object.keys(others).length) reject('not something this fake knows');
     const oldestFirst = pulls.filter(p => p.headRefName === headRefName && (!states || [states].flat().includes(p.state))).sort((a, b) => a.number - b.number);
-    return { nodes: (orderBy.direction === 'DESC' ? oldestFirst.reverse() : oldestFirst).slice(0, first) };
+    return { nodes: (orderBy.direction === 'DESC' ? oldestFirst.reverse() : oldestFirst).slice(0, first).map(asNode) };
+  }
+  // A PR as GitHub answers for it: `reviews`, each reviewer's latest approving or changes-requesting one, newest last; `writer` when they can push to the repo.
+  function asNode({ reviews = [], reviewDecision = null, ...pr }) {
+    function latestOpinionatedReviews({ first, writersOnly = false, ...others }) {
+      if (!(first >= 1 && first <= 100)) reject('first must be 1 to 100');
+      if (![true, false].includes(writersOnly) || Object.keys(others).length) reject('not something this fake knows');
+      return { nodes: reviews.filter(review => review.writer || !writersOnly).slice(0, first) };
+    }
+    return { ...pr, reviewDecision, latestOpinionatedReviews };
   }
 
   let answer;
@@ -1013,5 +1022,105 @@ describe('links found in an earlier run', { concurrency: true }, () => {
     const { wt, page } = await afterLinks(t, { pulls: FOUND, restart: 'stopped and started', meanwhile: wt => { wt.git('remote', 'set-url', 'origin', OTHER_REPO); wt.github({ does: 'fail' }); } });
     page.load(wt.data());
     assert.deepEqual(aboutGithub(page), ['', '', '', '']);
+  });
+});
+
+// ---------- a slice approved on GitHub ----------
+// Two slices: 01 approved by git (02's branch is cut), 02 being built and pushed, as the feature's last PR.
+const APPROVED = { reviewDecision: 'APPROVED' }, REVIEW_REQUIRED = { reviewDecision: 'REVIEW_REQUIRED' };
+const CHANGES_REQUESTED = { reviewDecision: 'CHANGES_REQUESTED' };
+const reviewed = (...states) => ({ reviewDecision: null, reviews: states.map(state => ({ state, writer: true })) });   // a repo with no review rule
+const second = more => pull(42, 'demo/02-second', more);   // slice 02's own PR; a test names only its review state
+const SECOND_BUILDING = ['now', 'building — 1 commits'];
+const stepOf = (html, nn) => html.match(new RegExp(`<span class="step (\\w+)"[^>]*>PR ${nn} `))[1];
+
+function lastSliceWorktree(t, pulls, { squashed = false } = {}) {
+  const wt = worktree(t, { branches: ['demo/01-first', 'demo/02-second'], plan: planOf(2), github: { pulls } });
+  if (squashed) { wt.git('reset', '-q', '--soft', 'demo/01-first'); wt.commit('second slice, squashed'); }
+  wt.git('update-ref', 'refs/remotes/origin/demo/02-second', 'demo/02-second');   // pushed, without a remote
+  return wt;
+}
+
+describe('a slice approved on GitHub', { concurrency: true }, () => {
+  test('a slice whose open GitHub PR is approved reads approved', async t => {
+    const page = await linkedPage(lastSliceWorktree(t, [second(APPROVED)]));
+    assert.deepEqual(statusChip(page.card('02')), ['done', 'approved · pushed']);
+  });
+
+  test('a slice whose open GitHub PR is approved is shown done in the flow chart, and no slice is current', async t => {
+    const page = await linkedPage(lastSliceWorktree(t, [second(APPROVED)]));
+    assert.equal(stepOf(page.flowCard(), '02'), 'done');
+    assert.deepEqual(nowSteps(page.flowCard()), []);
+    assert.doesNotMatch(page.flowCard(), /building/);
+  });
+
+  test('a squashed slice whose open GitHub PR is approved reads approved', async t => {
+    const page = await linkedPage(lastSliceWorktree(t, [second(APPROVED)], { squashed: true }));
+    assert.deepEqual(statusChip(page.card('02')), ['done', 'approved · pushed']);
+  });
+
+  test('an approval given while flow-view runs reads approved within a minute', async t => {
+    const wt = lastSliceWorktree(t, [second(REVIEW_REQUIRED)]), page = await linkedPage(wt);
+    assert.deepEqual(statusChip(page.card('02')), SECOND_BUILDING);
+    wt.github({ pulls: [second(APPROVED)] });
+    const approvedAt = wt.now();
+    await leaveOpen(wt, page, () => statusChip(page.card('02'))[0] === 'done', "slice 02's approval");
+    assert.deepEqual(statusChip(page.card('02')), ['done', 'approved · pushed']);
+    withinAMinute(wt, page, approvedAt, 'approved');
+  });
+
+  test('on a repo with no review rule, a slice whose open GitHub PR a reviewer approved reads approved', async t => {
+    const page = await linkedPage(lastSliceWorktree(t, [second(reviewed('APPROVED'))]));
+    assert.deepEqual(statusChip(page.card('02')), ['done', 'approved · pushed']);
+  });
+
+  test('a slice approved, then given a changes-requested review, returns to building at the next lookup', async t => {
+    for (const [rule, approved, changed] of [
+      ['a review rule', APPROVED, CHANGES_REQUESTED],
+      ['no review rule', reviewed('APPROVED'), reviewed('APPROVED', 'CHANGES_REQUESTED')],
+    ]) await t.test(rule, async t => {
+      const wt = lastSliceWorktree(t, [second(approved)]), page = await linkedPage(wt);
+      assert.deepEqual(statusChip(page.card('02')), ['done', 'approved · pushed']);
+      wt.github({ pulls: [second(changed)] });
+      await leaveOpen(wt, page, () => statusChip(page.card('02'))[0] !== 'done', "slice 02's changes requested");
+      assert.deepEqual(statusChip(page.card('02')), SECOND_BUILDING);
+    });
+  });
+
+  for (const [name, pulls, link] of [
+    ['an open GitHub PR awaiting review', [second(REVIEW_REQUIRED)], ['GitHub PR #42']],
+    ['an open GitHub PR with changes requested', [second(CHANGES_REQUESTED)], ['GitHub PR #42']],
+    ['no review rule, and one reviewer approving while another requests changes', [second(reviewed('APPROVED', 'CHANGES_REQUESTED'))], ['GitHub PR #42']],
+    ['no review rule, and no reviews', [second(reviewed())], ['GitHub PR #42']],
+    ['no review rule, and only a reviewer who cannot push approving', [second({ reviewDecision: null, reviews: [{ state: 'APPROVED', writer: false }] })], ['GitHub PR #42']],
+    ['its only GitHub PR approved, then closed', [second({ ...CLOSED, ...APPROVED })], ['GitHub PR #42 (closed)']],
+    ['a GitHub PR approved and merged, though git says building', [second({ ...MERGED, ...APPROVED })], ['GitHub PR #42']],
+    ["a fork's approved GitHub PR, and no own", [pull(52, 'demo/02-second', { ...FORK, ...APPROVED })], []],
+  ]) test(`a building slice with ${name} keeps git's label`, async t => {
+    const wt = lastSliceWorktree(t, pulls), page = await linkedPage(wt);
+    assert.deepEqual(statusChip(page.card('02')), SECOND_BUILDING);
+    assert.deepEqual(links(page.card('02')).map(l => l.text), link);
+  });
+
+  for (const [name, more] of [
+    ['no review fields, saved by an earlier flow-view', {}],
+    ['no review rule and a review list GitHub left out', { reviewDecision: null, latestOpinionatedReviews: null }],
+    ['no review rule and a review GitHub left out', { reviewDecision: null, latestOpinionatedReviews: { nodes: [null] } }],
+  ]) test(`a building slice keeps git's label and its link when the answer has ${name}`, () => {
+    const page = openPage();
+    page.load(pageData({
+      status: ['meta\tmain\tdemo/02-second', gitLine('01', 'first', 'approved'), gitLine('02', 'second', 'building', 'sync')].join('\n'),
+      ...answerAbout({ 'demo/01-first': [pull(41, 'demo/01-first')], 'demo/02-second': [second(more)] }),
+    }));
+    assert.deepEqual(statusChip(page.card('02')), SECOND_BUILDING);
+    assert.deepEqual(links(page.card('02')).map(l => l.text), ['GitHub PR #42']);
+  });
+
+  for (const state of ['MERGED', 'OPEN']) test(`a slice merged by git whose ${state} GitHub PR is approved reads merged`, async t => {
+    const wt = lastSliceWorktree(t, [pull(41, 'demo/01-first', { state, ...APPROVED })]);
+    wt.git('update-ref', 'refs/heads/main', 'demo/01-first');
+    wt.git('update-ref', 'refs/remotes/origin/demo/01-first', 'demo/01-first');
+    const page = await linkedPage(wt);
+    assert.deepEqual(statusChip(page.card('01')), ['done', 'merged into main']);
   });
 });
