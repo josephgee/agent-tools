@@ -20,6 +20,9 @@ The page and its `data.js` live in the worktree's git dir (`.git/worktrees/<name
 nothing is ever committed and `git worktree remove` cleans them up. Needs only `bash`, `git`,
 `date`, `base64` and `nohup`; the links below also need `gh`, logged in.
 
+Clicking a slice in the flow chart at the top opens the Slices tab at that slice's card; the current
+slice opens its own tab.
+
 **Links to GitHub PRs.** A slice whose branch has a GitHub PR links to it from its card in the
 Slices tab and, for the current slice, from its own tab: the newest open or merged one, or, when all
 were closed without merging, the newest closed one, marked "(closed)". PRs opened from forks are

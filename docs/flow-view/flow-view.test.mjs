@@ -238,25 +238,32 @@ function worktree(t, { branches = ['demo/01-first', 'demo/02-second', 'demo/03-t
 }
 
 const slice = (nn, name) => `### ${nn} — ${name}\n- **Behavior**: The ${name} thing works.\n- **Depends on**: none\n- **Advances**: AC1\n`;
-const PLAN = `# Slice Plan\n
-- **Feature slug**: demo\n- **Status**: agreed\n- **Spec**: none\n
+const NAMES = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth'];
+const planOf = (count, slug = 'demo') => `# Slice Plan\n
+- **Feature slug**: ${slug}\n- **Status**: agreed\n- **Spec**: none\n
 ## Acceptance Criteria\n\n- AC1 — It works (user)\n
-## PRs\n\n${[slice('01', 'first'), slice('02', 'second'), slice('03', 'third'), slice('04', 'fourth')].join('\n')}`;
+## PRs\n\n${NAMES.slice(0, count).map((name, i) => slice(`0${i + 1}`, name)).join('\n')}`;
+const PLAN = planOf(4);
 
 // ---------- the page ----------
 function openPage(now = () => START) {
-  const elements = {}, seen = { renders: 0, html: '' };
+  const elements = {}, seen = { renders: 0, html: '', scrolled: [], blocks: [] };
   const element = () => ({ classList: { toggle() {}, add() {} } });
   const app = {
     set innerHTML(html) { seen.html = html; seen.renders++; tabs = null; },
-    querySelectorAll: () => tabs ??= [...seen.html.matchAll(/data-tab="(\w+)"/g)].map(m => ({ dataset: { tab: m[1] } })),
+    querySelectorAll: () => tabs ??= [...seen.html.matchAll(/<\w+ class="(step|tab)\b[^"]*"([^>]*)>([^<]*)/g)]   // [data-tab]: the flow chart's steps and the tab buttons
+      .map(([, kind, attrs, text]) => ({ kind, text, dataset: Object.fromEntries([...attrs.matchAll(/data-(tab|card)="(\w+)"/g)].map(([, k, v]) => [k, v])) }))
+      .filter(e => e.dataset.tab),
   };
   let tabs, script, readsEvery = Infinity;
   const context = vm.createContext({
     TextDecoder, Uint8Array, atob, setInterval(run, ms) { readsEvery = Math.min(readsEvery, ms / 1000); }, Date: class extends Date { static now() { return now() * 1000; } },
     document: {
       querySelector: selector => selector === '#app' ? app : elements[selector] ??= element(),
-      getElementById: () => null,
+      getElementById: id => {                                 // scrolling to an element shows the slice card it starts
+        const at = seen.html.indexOf(` id="${id}"`);
+        return at < 0 ? null : { scrollIntoView: options => { seen.scrolled.push(seen.html.slice(at).match(/<h3>(PR \d+) /)[1]); seen.blocks.push(options?.block); } };
+      },
       createElement: () => ({}),
       head: { appendChild: s => { script = s; } },
     },
@@ -264,12 +271,20 @@ function openPage(now = () => START) {
   context.window = context;
   vm.runInContext(fs.readFileSync(path.join(TOOL, 'flow-view.html'), 'utf8').match(/<script>(.*)<\/script>/s)[1], context);
   const tab = name => { app.querySelectorAll().find(e => e.dataset.tab === name).onclick(); return seen.html; };
+  const press = (kind, text) => app.querySelectorAll().find(e => e.kind === kind && e.text.startsWith(text)).onclick();
   return {
     load: dataJs => { vm.runInContext(dataJs, context); script.onload(); },
     card: nn => tab('plan').split('<div class="pr ').find(card => card.includes(`<h3>PR ${nn} `)),
     currentSlice: () => tab('slice').split('<div id="pane">')[1],
     header: () => elements['#readAt'].textContent,
     renders: () => seen.renders,
+    click: nn => press('step', `PR ${nn} `),                  // a slice in the flow chart
+    step: name => press('step', name),                        // the flow chart's "Spec" or "Plan"
+    tabButton: name => press('tab', name),
+    pick: i => elements['#feature'].onchange({ target: { value: `${i}` } }),   // a feature in the dropdown
+    tabOn: () => seen.html.match(/<button class="tab on"[^>]*>([^<]*)/)[1],
+    scrolledTo: () => [...seen.scrolled],                     // the slice cards scrolled to, in order
+    landedAt: () => [...seen.blocks],                         // where each card landed in the window: scrollIntoView's block
     readsEvery,                                               // seconds, its shortest timer
   };
 }
@@ -300,6 +315,53 @@ test("the current slice's tab shows its name and behavior", () => {
   page.load(pageData());
   assert.match(page.currentSlice(), /PR 02 · second/);
   assert.match(page.currentSlice(), /The second thing works\./);
+});
+
+test('clicking a slice other than the current one in the flow chart opens the Slices tab', () => {
+  const page = openPage();
+  page.load(pageData());
+  assert.equal(page.tabOn(), 'PR 02 now', 'the page opens on the current slice');
+  page.click('04');
+  assert.equal(page.tabOn(), 'Slices', 'a slice not started yet');
+  page.tabButton('PR 02 now');
+  page.click('01');
+  assert.equal(page.tabOn(), 'Slices', 'an approved slice');
+});
+
+const nineSlices = (more = {}) => ({ files: { 'slices-demo.md': { m: 1000, b: base64(planOf(9)) }, ...more } });
+
+test('clicking a slice in the flow chart opens the Slices tab scrolled to its card, once', () => {
+  const page = openPage();
+  page.load(pageData(nineSlices()));
+  page.click('07');
+  assert.equal(page.tabOn(), 'Slices');
+  assert.deepEqual(page.scrolledTo(), ['PR 07']);
+  page.click('01');
+  assert.deepEqual(page.scrolledTo(), ['PR 07', 'PR 01']);
+  assert.deepEqual(page.landedAt(), ['start', 'start'], 'each card at the top of the window');
+});
+
+test("nothing but a slice's click scrolls the page", () => {
+  const page = openPage();
+  const other = { 'slices-other.md': { m: 1000, b: base64(planOf(4, 'other')) } };
+  page.load(pageData(nineSlices(other)));
+  page.click('07');
+  page.load(pageData({ status: STATUS.replace('building', 'squashed'), ...nineSlices(other) }));
+  assert.match(page.card('02'), /squashed — your review/, 'the data change rendered');
+  page.step('Plan');
+  page.tabButton('Slices');
+  page.pick(1);
+  page.pick(0);
+  assert.deepEqual(page.scrolledTo(), ['PR 07']);
+});
+
+test('clicking the current slice in the flow chart opens its own tab, without a scroll', () => {
+  const page = openPage();
+  page.load(pageData(nineSlices()));
+  page.tabButton('Slices');
+  page.click('02');
+  assert.equal(page.tabOn(), 'PR 02 now');
+  assert.deepEqual(page.scrolledTo(), []);
 });
 
 test('the page re-renders when a status changes, and only then', () => {

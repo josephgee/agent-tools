@@ -324,7 +324,7 @@ function render(){
     <span class="step ${planCls}" data-tab="plan">Plan${F.plan&&!planAgreed(F)?' · alignment gate':''}</span>`;
   for (const p of F.plan?.prs||[]) {
     const s = prStatus(F,p.nn);
-    strip += `<span class="arrow">→</span><span class="step ${s.cls}" data-tab="${p.nn===cur?'slice':'plan'}" title="${esc(p.behavior)}">PR ${p.nn} · ${esc(p.slug)}</span>`;
+    strip += `<span class="arrow">→</span><span class="step ${s.cls}" ${p.nn===cur?'data-tab="slice"':`data-tab="plan" data-card="${p.nn}"`} title="${esc(p.behavior)}">PR ${p.nn} · ${esc(p.slug)}</span>`;
   }
   let sub = '', turn = '';
   const S = cur && F.states[cur];
@@ -361,7 +361,11 @@ function render(){
 
   const banner = WARN.length ? `<div class="banner">Couldn't read ${WARN.map(w=>`<code>${esc(w)}</code>`).join(', ')}. Its format may have changed: update the parsers in <code>flow-view.html</code>.</div>` : '';
   app.innerHTML = `${banner}<div class="card">${turn?`<div class="turn">${esc(turn)}</div>`:''}<div class="strip">${strip}</div>${sub}${summary}</div>${tabBar}<div id="pane">${pane(F,tab,cur)}</div>`;
-  app.querySelectorAll('[data-tab]').forEach(el=>el.onclick=()=>{TAB=el.dataset.tab; render();});
+  app.querySelectorAll('[data-tab]').forEach(el=>el.onclick=()=>{
+    TAB=el.dataset.tab; render();
+    // here, not in render(): render() re-runs on every data change and tick, and would pull the viewer back to the card
+    if (el.dataset.card) document.getElementById(`card-${el.dataset.card}`).scrollIntoView({block:'start'});
+  });
 }
 
 function acTable(F, acs){
@@ -389,7 +393,7 @@ function pane(F, tab, cur){
     return `<div class="card"><h2>Feature · plan ${esc(p.status)}</h2>${inline(p.feature)}</div>` +
       p.prs.map(pr=>{
         const s = prStatus(F,pr.nn), l = F.ledger?.prs[pr.nn];
-        return `<div class="pr ${pr.nn===cur?'now':''}"><h3>PR ${pr.nn} · ${esc(pr.slug)} <span class="chip ${s.cls}">${esc(s.label)}</span> ${githubLink(F,pr.nn)}${githubChip(F,pr.nn)}
+        return `<div class="pr ${pr.nn===cur?'now':''}" id="card-${pr.nn}"><h3>PR ${pr.nn} · ${esc(pr.slug)} <span class="chip ${s.cls}">${esc(s.label)}</span> ${githubLink(F,pr.nn)}${githubChip(F,pr.nn)}
           ${l?.strategy?`<span class="chip todo">${esc(l.strategy)}</span>`:''}</h3>
           <div>${inline(pr.behavior)}</div>
           <div class="eg">Advances: ${pr.advances.length?pr.advances.map(a=>`<span class="chip ${acStatus(F,a).cls}">${a}</span>`).join(' '):'none'}
