@@ -10,22 +10,80 @@
 # and rewrites data.js beside it every FLOW_VIEW_INTERVAL seconds (default 3). Opens the page
 # with `cmux browser open` when cmux is on PATH; otherwise prints the file:// URL to open.
 # One loop per worktree: the loop exits when its pid file no longer names it (a restart or
-# `stop`) or when the worktree is removed. Needs only bash, git, date, base64, nohup.
+# `stop`) or when the worktree is removed. Needs only bash, git, date, base64, nohup;
+# with gh too, slices link to their GitHub PRs, looked up about every 35 seconds.
 set -euo pipefail
 
 interval="${FLOW_VIEW_INTERVAL:-3}"
-jstr() { local s="${1//[[:cntrl:]]/}"; s="${s//\\/\\\\}"; printf '%s' "${s//\"/\\\"}"; }   # JS string: control chars dropped
+jstr() { local s="${1//[[:cntrl:]]/}"; s="${s//\\/\\\\}"; printf '%s' "${s//\"/\\\"}"; }   # inside a JS or GraphQL string: control chars dropped
 
 # ---- the background loop: re-exec'd by the launcher below as `flow-view __loop top plans out`
 if [ "${1:-}" = "__loop" ]; then
   top="$2" plans="$3" out="$4"
+  refresh_answer() {
+    if [ -n "$lookup" ] && ! kill -0 "$lookup"; then
+      if wait "$lookup"; then lookup_ended 0; else lookup_ended $?; fi
+    elif [ -n "$lookup" ] && ! kill -0 "$patience"; then
+      kill "$lookup"; lookup_ended killed
+    fi
+    if kill -0 "$pause"; then return; fi
+    local repo was="$answer"
+    repo="$(github_repo)"
+    answer="$out/github-${repo/\//+}"                       # named for its repo, so links never show for another; no repo, no such file
+    [ "$answer" = "$was" ] || { asked=""; failed=false; }
+    asking="$(slice_branches)"
+    if [ -n "$repo" ] && [ -n "$asking" ]; then
+      rm -f "$incoming"                                     # its own file: a killed lookup's leftover child may still hold the last one
+      CLICOLOR_FORCE= GH_FORCE_TTY= gh api --hostname github.com graphql -f query="$(pr_query "$repo" "$asking")" >"$incoming" &
+      lookup=$!
+      sleep 10 &                                            # how long gh gets to answer; keep it shorter than the 35 s
+      patience=$!                                           # pause below, or a new lookup would orphan this one
+    fi
+    sleep 35 &                                              # until the next lookup. Both are sleeps,
+    pause=$!                                                # not the clock, which can run fast or be set back
+  }
+  lookup_ended() {                                          # $1: gh's exit status, or "killed" once given up on
+    local kind
+    if [ "$1" = killed ]; then kind=killed
+    elif ! grep -q '"repository":{' "$incoming"; then kind=nothing
+    elif [ "$1" = 0 ]; then kind=whole
+    else kind=partial                                       # gh fails on an answer GitHub gave only in part
+    fi
+    case "$kind" in
+      whole) mv "$incoming" "$answer" ;;
+      partial) [ -s "$answer" ] || mv "$incoming" "$answer" ;;   # that will do until there is a whole one, never instead of it
+    esac
+    if [ "$kind" = whole ]; then failed=false asked="$asking"; else failed=true asked=""; fi
+    lookup=""
+  }
+  slice_status() { (cd "$top" && "$(dirname "${BASH_SOURCE[0]}")/flow-status" --tsv "$plans") 2>/dev/null; }
+  slice_branches() { slice_status | grep '^pr' | cut -f4 | grep .; }
+  pr_query() {
+    local repo="$1" branches="$2" branch fields="" n=0
+    while IFS= read -r branch; do
+      # lookup_ended checks for, and parseGithub in flow-view.html reads, what this selects
+      fields+="b$n:pullRequests(headRefName:\"$(jstr "$branch")\",first:10,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number url isCrossRepository headRefName state}} "
+      n=$((n+1))
+    done <<< "$branches"
+    printf 'query{repository(owner:"%s",name:"%s"){%s}}' "${repo%/*}" "${repo#*/}" "$fields"
+  }
+  github_repo() {
+    local url host='(https://([^/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com(:[0-9]+)?/|ssh://git@ssh\.github\.com:443/)'
+    url="$(git -C "$top" remote get-url origin 2>/dev/null)" || return 0
+    shopt -s nocasematch
+    [[ "$url" =~ ^$host([a-z0-9_-]+/[a-z0-9._-]+)/?$ ]] || return 0
+    printf '%s' "${BASH_REMATCH[4]%.git}"
+  }
   echo $$ > "$out/pid"                                      # claim the worktree; an older loop sees this and exits
+  incoming="$out/github.$$" lookup="" patience="" pause="" answer="" asking="" asked="" failed=false
+  trap '{ kill $(jobs -pr); rm -f "$incoming"; } 2>/dev/null || :' EXIT
   while [ -d "$top/$plans" ] && [ "$(cat "$out/pid" 2>/dev/null)" = "$$" ]; do
+    refresh_answer || :                                     # under ||, no failure in it ends the loop
     {
       # where each PR stands comes from git, not from the files below (see flow-status)
-      printf 'window.FLOW_DATA={"t":%s,"worktree":"%s","plans":"%s","git":"%s","files":{' \
+      printf 'window.FLOW_DATA={"t":%s,"worktree":"%s","plans":"%s","git":"%s","github":"%s","asked":"%s","githubFailed":%s,"files":{' \
         "$(date +%s)" "$(jstr "$(basename "$top")")" "$(jstr "$plans")" \
-        "$( (cd "$top" && "$(dirname "${BASH_SOURCE[0]}")/flow-status" --tsv "$plans") 2>/dev/null | base64 | tr -d '\n')"
+        "$(slice_status | base64 | tr -d '\n')" "$(base64 < "$answer" | tr -d '\n')" "$(printf '%s' "$asked" | base64 | tr -d '\n')" "$failed"
       sep=""
       for f in "$top/$plans"/{spec,slices,loop,slice-tdd,handback}-*.md; do
         [ -f "$f" ] || continue

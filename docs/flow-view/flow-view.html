@@ -67,6 +67,7 @@ th{color:var(--muted);font-weight:500;font-size:12px}
 .kv dt{color:var(--muted)}
 .kv dd{margin:0}
 code{font-family:ui-monospace,monospace;font-size:12px;background:var(--todo-bg);padding:1px 4px;border-radius:4px}
+a{color:var(--link)}
 .ticket{color:var(--link);font-weight:500}
 .pr{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:8px}
 .pr.now{border-color:var(--now);border-width:2px}
@@ -219,9 +220,10 @@ function gitRow(F, nn){
   const rows = (GIT?.prs || []).filter(r => r.nn === nn);
   return rows.find(r => pr && r.branch.endsWith(`/${nn}-${pr.slug}`)) || rows.find(r => r.prefix === F.plan?.slug);
 }
+const isSquashedOrApproved = r => ['squashed', 'approved'].includes(r?.code);
 function prStatus(F, nn){
   const r = gitRow(F, nn);
-  if (!r) return {cls:'todo', label:'not started'};
+  if (!r || r.code === 'none') return {cls:'todo', label:'not started'};   // code none: no branch cut yet (flow-status's header lists the codes)
   const pushed = r.remote !== 'none';
   if (r.code === 'merged') return {cls:'done', label:`merged into ${GIT.base}`, r};
   if (r.code === 'approved') return {cls:'done', label:`approved${pushed?' · pushed':''}`, r};
@@ -229,6 +231,17 @@ function prStatus(F, nn){
   if (r.handback) return {cls:'now', label:'handed back — the host is checking it', r};
   if (r.code === 'cut') return {cls:'now', label:'branch cut, no commits yet', r};
   return {cls:'now', label:`building${r.phase?` — last slice-tdd commit: ${r.phase}`:` — ${r.n} commits`}`, r};
+}
+function githubLink(F, nn){
+  const pr = GITHUB_PRS[gitRow(F, nn)?.branch];
+  if (!String(pr?.url).startsWith('https://github.com/')) return '';
+  return `<a href="${esc(pr.url)}" target="_blank" rel="noopener">GitHub PR #${esc(pr.number)}${pr.closed ? ' (closed)' : ''}</a>`;
+}
+function githubChip(F, nn){
+  const r = gitRow(F, nn);
+  if (!isSquashedOrApproved(r) || GITHUB_PRS[r.branch]) return '';
+  if (GITHUB_FAILED) return '<span class="chip todo">couldn\'t check GitHub</span>';
+  return GITHUB_PRS[r.branch] === null ? '<span class="chip you">no GitHub PR yet</span>' : '';
 }
 function currentPR(F){
   const prs = F.plan?.prs || [];
@@ -288,9 +301,10 @@ function netStatus(F, r){ // r: merged entry
 }
 
 // ---------- render ----------
-let MTIMES = {}, FEATURES = [], SEL = 0, SEL_SLUG = null, TAB = null, WARN = [], GIT = null;
+let MTIMES = {}, FEATURES = [], SEL = 0, SEL_SLUG = null, TAB = null, WARN = [], GIT = null, GITHUB_PRS = {}, GITHUB_FAILED = false;
 const $ = s => document.querySelector(s);
 
+const NO_PR_NOW = 'No PR in progress.';
 function render(){
   const app = $('#app');
   if (!FEATURES.length) { app.innerHTML = '<div class="empty">No spec-, slices-, loop- or slice-tdd- files in this worktree\'s plans dir yet.</div>'; return; }
@@ -311,7 +325,7 @@ function render(){
     <span class="step ${planCls}" data-tab="plan">Plan${F.plan&&!planAgreed(F)?' · alignment gate':''}</span>`;
   for (const p of F.plan?.prs||[]) {
     const s = prStatus(F,p.nn);
-    strip += `<span class="arrow">→</span><span class="step ${s.cls}" data-tab="${p.nn===cur?'slice':'plan'}" title="${esc(p.behavior)}">PR ${p.nn} · ${esc(p.slug)}</span>`;
+    strip += `<span class="arrow">→</span><span class="step ${s.cls}" ${p.nn===cur?'data-tab="slice"':`data-tab="plan" data-card="${p.nn}"`} title="${esc(p.behavior)}">PR ${p.nn} · ${esc(p.slug)}</span>`;
   }
   let sub = '', turn = '';
   const S = cur && F.states[cur];
@@ -320,6 +334,7 @@ function render(){
     const suite = gitRow(F, cur)?.suite;
     turn = `Your turn: review PR ${cur}` + (suite === 'running' ? ' (full suite still running)' : /^red/.test(suite||'') ? ' (full suite red)' : '');
   } else if (F.plan?.prs.length && F.plan.prs.every(p => prStatus(F,p.nn).cls === 'done')) turn = 'Every PR is past its boundary';
+  if (!cur && !turn && F.plan && GIT) sub = `<div class="sub"><div class="label">${NO_PR_NOW}</div></div>`;
   if (cur) {
     const r = gitRow(F, cur);
     if (S) {
@@ -348,7 +363,11 @@ function render(){
 
   const banner = WARN.length ? `<div class="banner">Couldn't read ${WARN.map(w=>`<code>${esc(w)}</code>`).join(', ')}. Its format may have changed: update the parsers in <code>flow-view.html</code>.</div>` : '';
   app.innerHTML = `${banner}<div class="card">${turn?`<div class="turn">${esc(turn)}</div>`:''}<div class="strip">${strip}</div>${sub}${summary}</div>${tabBar}<div id="pane">${pane(F,tab,cur)}</div>`;
-  app.querySelectorAll('[data-tab]').forEach(el=>el.onclick=()=>{TAB=el.dataset.tab; render();});
+  app.querySelectorAll('[data-tab]').forEach(el=>el.onclick=()=>{
+    TAB=el.dataset.tab; render();
+    // here, not in render(): render() re-runs on every data change and tick, and would pull the viewer back to the card
+    if (el.dataset.card) document.getElementById(`card-${el.dataset.card}`).scrollIntoView({block:'start'});
+  });
 }
 
 function acTable(F, acs){
@@ -376,7 +395,7 @@ function pane(F, tab, cur){
     return `<div class="card"><h2>Feature · plan ${esc(p.status)}</h2>${inline(p.feature)}</div>` +
       p.prs.map(pr=>{
         const s = prStatus(F,pr.nn), l = F.ledger?.prs[pr.nn];
-        return `<div class="pr ${pr.nn===cur?'now':''}"><h3>PR ${pr.nn} · ${esc(pr.slug)} <span class="chip ${s.cls}">${esc(s.label)}</span>
+        return `<div class="pr ${pr.nn===cur?'now':''}" id="card-${pr.nn}"><h3>PR ${pr.nn} · ${esc(pr.slug)} <span class="chip ${s.cls}">${esc(s.label)}</span> ${githubLink(F,pr.nn)}${githubChip(F,pr.nn)}
           ${l?.strategy?`<span class="chip todo">${esc(l.strategy)}</span>`:''}</h3>
           <div>${inline(pr.behavior)}</div>
           <div class="eg">Advances: ${pr.advances.length?pr.advances.map(a=>`<span class="chip ${acStatus(F,a).cls}">${a}</span>`).join(' '):'none'}
@@ -385,9 +404,9 @@ function pane(F, tab, cur){
           ${l&&l.attempts.length>1?`<div class="eg">Attempts: ${l.attempts.map(inline).join(' → ')}</div>`:''}</div>`;}).join('');
   }
   if (tab==='slice') {
-    if (!cur) return `<div class="card muted">No PR in progress.</div>`;
+    if (!cur) return `<div class="card muted">${NO_PR_NOW}</div>`;
     const S = F.states[cur], pr = F.plan.prs.find(p=>p.nn===cur);
-    let h = `<div class="card"><h2>PR ${cur} · ${esc(pr.slug)}</h2><div>${inline(pr.behavior)}</div>
+    let h = `<div class="card"><h2>PR ${cur} · ${esc(pr.slug)}</h2><div>${inline(pr.behavior)}</div>${githubLink(F,cur)}
       ${S?`<dl class="kv" style="margin-top:8px"><dt>Branch</dt><dd><code>${esc(S.branch)}</code></dd><dt>Phase</dt><dd>${inline(S.phaseNote)}</dd></dl>`:''}</div>`;
     if (S && S.rows.length) h += `<div class="card"><h2>Acceptance tests</h2><table><tr><th>Behavior</th><th class="hide-sm">Human proof</th><th class="hide-sm">Agent proof</th><th>Status</th></tr>
       ${S.rows.map(r=>`<tr><td>${inline(r.behavior)}</td><td class="hide-sm">${inline(r.human)}</td><td class="hide-sm">${r.agent?inline(r.agent):'<span class="muted">human only — Stop 6</span>'}</td>
@@ -427,7 +446,7 @@ function pane(F, tab, cur){
 
 // ---------- loading ----------
 // ./flow-view rewrites data.js beside this page every few seconds:
-// window.FLOW_DATA = {t: <unix s>, worktree, plans, git: <base64 of flow-status --tsv>, files: {name: {m: <mtime ms>, b: <base64>}}}
+// window.FLOW_DATA = {t: <unix s>, worktree, plans, git: <base64 of flow-status --tsv>, github: <base64 of GitHub's answer, or ''>, asked: <base64 of the branches that answer is about, line N being alias bN's; '' until a whole answer has come since flow-view started, and while githubFailed>, githubFailed: <true when the last lookup got less than a whole answer>, files: {name: {m: <mtime ms>, b: <base64>}}}
 let WT = '', LAST_SIG = null;
 const decode = b => new TextDecoder().decode(Uint8Array.from(atob(b), c => c.charCodeAt(0)));
 function unreadable(name, x){ // a file that exists but parsed to nothing: the format moved
@@ -447,6 +466,26 @@ function parseGit(tsv){ // flow-status --tsv: meta / pr / proof lines, tab-separ
     else if (c[0] === 'proof') g.proofs.push({ts:+c[1], path:c[2]});
   }
   return g;
+}
+function parseGithub(b64, askedB64){ // GitHub's answer to flow-view's pr_query -> {branch: {number, url, closed}, or null when it has none}; absent: unknown
+  try {
+    const byBranch = {}, asked = decode(askedB64 || '').split('\n');
+    for (const [alias, branchAnswer] of Object.entries(JSON.parse(decode(b64)).data.repository)) {
+      const pr = ourPr(branchAnswer?.nodes), branch = asked[alias.slice(1)];
+      if (pr) byBranch[pr.headRefName] = {number:pr.number, url:pr.url, closed:pr.closed};
+      else if (pr === null && branch) byBranch[branch] = null;
+    }
+    return byBranch;
+  } catch { return {}; }
+}
+const PR_QUERY_FIRST = 10;
+function ourPr(nodes){ // a branch's PRs, newest first -> the one it links to, null when it has none, undefined when unknown
+  const own = nodes?.filter(n => n && !n.isCrossRepository);
+  // no `state` counts as not closed: an answer saved by an earlier flow-view has none, and its links are reused at start
+  const pr = own?.find(n => n.state !== 'CLOSED') ?? own?.[0];
+  if (pr) return {...pr, closed: pr.state === 'CLOSED'};
+  const isWholeList = nodes?.length < PR_QUERY_FIRST;
+  return isWholeList && nodes.every(n => n) ? null : undefined;
 }
 function ingest(D){
   const files = {}; MTIMES = {}; WARN = [];
@@ -479,7 +518,9 @@ function poll(){
     meta.textContent = stale ? `flow-view stopped ${ago(D.t * 1000)}: rerun it` : `live · ${D.plans}`;
     meta.classList.toggle('warn', stale);
     GIT = D.git ? parseGit(decode(D.git)) : null;
-    const sig = JSON.stringify([D.git, Object.entries(D.files).map(([n, f]) => [n, f.m])]);
+    GITHUB_PRS = parseGithub(D.github, D.asked);
+    GITHUB_FAILED = D.githubFailed === true;
+    const sig = JSON.stringify([D.git, GITHUB_PRS, GITHUB_FAILED, Object.entries(D.files).map(([n, f]) => [n, f.m])]);
     if (sig !== LAST_SIG) {
       try { ingest(D); LAST_SIG = sig; }
       catch (e) { meta.textContent = `couldn't render: ${e.message}`; meta.classList.add('warn'); }
