@@ -61,7 +61,8 @@ suite run's `status` file (the boundary starts one right after the squash), whet
 hand-back report exists, and net proofs (literal paths in `info/exclude` that exist untracked in
 this worktree). Merged means every commit's patch is on `origin/<base>`, so GitHub squash-merges
 count. `flow-status` computes it; run it alone for the same verdicts as text. The plan supplies only
-the PR list; criteria ticks and the ledger tab still read the ledger.
+the PR list; criteria ticks and the ledger tab still read the ledger. A PR whose branch hasn't been
+cut reads not started and is never the current PR; with none current, the flow card says so.
 
 The page parses the spec, plan, ledger and slice-tdd state formats for their content. If one of those changes and the
 page can't read a file, it shows a banner naming it: update the parsers in

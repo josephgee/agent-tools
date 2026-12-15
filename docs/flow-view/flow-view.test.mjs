@@ -283,6 +283,13 @@ function openPage(now = () => START) {
     tabButton: name => press('tab', name),
     pick: i => elements['#feature'].onchange({ target: { value: `${i}` } }),   // a feature in the dropdown
     tabOn: () => seen.html.match(/<button class="tab on"[^>]*>([^<]*)/)[1],
+    tabs: () => app.querySelectorAll().filter(e => e.kind === 'tab').map(e => e.text),
+    flowCard: () => {                                         // the card above the tabs: the flow chart and its lines
+      const [card, tabBar] = seen.html.split('<div class="tabs">');
+      assert.ok(tabBar, 'the page rendered no tabs bar');
+      return card;
+    },
+    spec: () => Object.fromEntries([...tab('spec').matchAll(/<tr><td><b>(\w+)<\/b><\/td>.*?<span class="chip [^"]*">([^<]*)<\/span>/gs)].map(([, id, label]) => [id, label])),   // each criterion's status
     scrolledTo: () => [...seen.scrolled],                     // the slice cards scrolled to, in order
     landedAt: () => [...seen.blocks],                         // where each card landed in the window: scrollIntoView's block
     readsEvery,                                               // seconds, its shortest timer
@@ -293,8 +300,11 @@ const links = html => [...html.matchAll(/<a href="([^"]*)"[^>]*>([^<]*)<\/a>/g)]
 const CLOSED = { state: 'CLOSED' }, MERGED = { state: 'MERGED' }, CLOSED_MARK = ' (closed)';
 const linkTo = (number, mark = '') => ({ text: `GitHub PR #${number}${mark}`, href: `${ORIGIN}/pull/${number}` });
 
+const statusChip = card => card.match(/<h3>PR \d+ · [^<]* <span class="chip ([^"]*)">([^<]*)<\/span>/).slice(1);
 const base64 = text => Buffer.from(text).toString('base64');
-const gitLine = (nn, name, code, remote = 'none') => ['pr', 'demo', nn, code === 'none' ? '' : `demo/${nn}-${name}`, code, '', remote, 1, 1, 'a commit', 0, 0, 'none', 0].join('\t');
+const gitLine = (nn, name, code, remote = 'none') => code === 'none'
+  ? ['pr', 'demo', nn, '', 'none', '', 'none', 0, 0, '', 0, 0, 'none', 0].join('\t')   // what flow-status sends for a slice with no branch
+  : ['pr', 'demo', nn, `demo/${nn}-${name}`, code, '', remote, 1, 1, 'a commit', 0, 0, 'none', 0].join('\t');
 const STATUS = ['meta\tmain\tdemo/02-second', gitLine('01', 'first', 'approved'), gitLine('02', 'second', 'building')].join('\n');
 const pageData = ({ status = STATUS, ...more } = {}) => `window.FLOW_DATA=${JSON.stringify({
   t: START, worktree: 'wt', plans: 'plans', git: base64(status),
@@ -305,8 +315,8 @@ test("each slice's card shows where git says the slice stands", async t => {
   const wt = worktree(t), page = openPage(wt.now);
   await wt.start();
   page.load(wt.data());
-  assert.match(page.card('01'), /<span class="chip done">approved<\/span>/);
-  assert.match(page.card('03'), /<span class="chip now">building — 1 commits<\/span>/);
+  assert.deepEqual(statusChip(page.card('01')), ['done', 'approved']);
+  assert.deepEqual(statusChip(page.card('03')), ['now', 'building — 1 commits']);
   assert.match(page.header(), /^live · plans$/);
 });
 
@@ -373,6 +383,71 @@ test('the page re-renders when a status changes, and only then', () => {
   page.load(pageData({ status: STATUS.replace('building', 'squashed') }));
   assert.equal(page.renders(), first + 1, 'a new status');
   assert.match(page.card('02'), /squashed — your review/);
+});
+
+// ---------- slices with no branch ----------
+const NOT_STARTED = ['todo', 'not started'];
+const nowSteps = html => [...html.matchAll(/<span class="step (?:now|you)"[^>]*>PR (\d+) /g)].map(([, nn]) => nn);
+// 5 slices, AC2 advanced only by 05: 01 approved, 02 squashed and pushed, 03 as given, 04 and 05 with no branch
+const FIVE = planOf(5).replace('- AC1 — It works (user)\n', '- AC1 — It works (user)\n- AC2 — It also works (user)\n').replace(/(### 05 [^]*?\*\*Advances\*\*: )AC1/, '$1AC2');
+const noBranchAfter = (third, remote = 'none') => pageData({
+  status: ['meta\tmain\tdemo/03-third', gitLine('01', 'first', 'approved', 'sync'), gitLine('02', 'second', 'squashed', 'sync'),
+    gitLine('03', 'third', third, remote), gitLine('04', 'fourth', 'none'), gitLine('05', 'fifth', 'none')].join('\n'),
+  files: { 'slices-demo.md': { m: 1000, b: base64(FIVE) } },
+});
+
+test("a slice whose branch hasn't been cut reads not started and is never the current slice", async t => {
+  const wt = worktree(t, { branches: ['demo/01-first', 'demo/02-second'] }), page = openPage(wt.now);
+  wt.git('reset', '-q', '--soft', 'demo/01-first');
+  wt.commit('second slice, squashed');
+  wt.git('update-ref', 'refs/remotes/origin/demo/02-second', 'demo/02-second');   // pushed, without a remote
+  await wt.start();
+  page.load(wt.data());
+  assert.equal(page.tabOn(), 'Slices');
+  assert.deepEqual(page.tabs(), ['Spec', 'Slices', 'Current PR', 'Regressions', 'Ledger']);
+  assert.deepEqual(nowSteps(page.flowCard()), []);
+  assert.match(page.flowCard(), /<div class="sub"><div class="label">No PR in progress\.<\/div><\/div>/);
+  assert.doesNotMatch(page.flowCard(), /PR \d+ now|Your turn/);
+  assert.deepEqual(statusChip(page.card('02')), ['done', 'squashed · pushed'], 'the fixture squashed and pushed 02');
+  assert.deepEqual(statusChip(page.card('03')), NOT_STARTED);
+  assert.deepEqual(statusChip(page.card('04')), NOT_STARTED);
+});
+
+test('slices with no branch read not started on their cards, with nothing about building or commits', () => {
+  const page = openPage();
+  page.load(noBranchAfter('building'));
+  for (const nn of ['04', '05']) {
+    assert.deepEqual(statusChip(page.card(nn)), NOT_STARTED, `PR ${nn}`);
+    assert.doesNotMatch(page.card(nn), /building|commits/, `PR ${nn}`);
+  }
+});
+
+test('the flow card says no PR is in progress only when git shows a plan with nothing being built and nothing waiting on you', () => {
+  const allApproved = ['meta\tmain\tdemo/05-fifth', ...NAMES.slice(0, 5).map((name, i) => gitLine(`0${i + 1}`, name, 'approved'))].join('\n');
+  const cases = {
+    'every slice past its boundary': pageData({ status: allApproved, files: { 'slices-demo.md': { m: 1000, b: base64(FIVE) } } }),
+    'a plan not yet agreed': noBranchAfter('squashed', 'sync').replace(base64(FIVE), base64(FIVE.replace('agreed', 'draft'))),
+    'a spec with no plan': pageData({ files: { 'spec-demo.md': { m: 1000, b: base64('# Feature Spec: Demo\n\n- **Status**: draft\n') } } }),
+    'no git data': noBranchAfter('squashed', 'sync').replace(/"git":"[^"]*"/, '"git":""'),
+  };
+  for (const [what, data] of Object.entries(cases)) {
+    const page = openPage();
+    page.load(data);
+    assert.doesNotMatch(page.flowCard(), /No PR in progress/, what);
+  }
+});
+
+test('the slice being built stays the current one when later slices have no branch', () => {
+  const page = openPage();
+  page.load(noBranchAfter('building'));
+  assert.equal(page.tabOn(), 'PR 03 now');
+  assert.deepEqual(nowSteps(page.flowCard()), ['03']);
+});
+
+test('a criterion only slices with no branch advance reads planned', () => {
+  const page = openPage();
+  page.load(noBranchAfter('building'));
+  assert.deepEqual(page.spec(), { AC1: 'building — PR 03', AC2: 'planned — PR 05' });
 });
 
 const answer = (...slices) => ({ github: base64(JSON.stringify({ data: { repository: Object.fromEntries(slices.map((nodes, i) => [`b${i}`, { nodes }])) } })) });

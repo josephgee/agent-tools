@@ -223,7 +223,7 @@ function gitRow(F, nn){
 const isSquashedOrApproved = r => ['squashed', 'approved'].includes(r?.code);
 function prStatus(F, nn){
   const r = gitRow(F, nn);
-  if (!r) return {cls:'todo', label:'not started'};
+  if (!r || r.code === 'none') return {cls:'todo', label:'not started'};   // code none: no branch cut yet (flow-status's header lists the codes)
   const pushed = r.remote !== 'none';
   if (r.code === 'merged') return {cls:'done', label:`merged into ${GIT.base}`, r};
   if (r.code === 'approved') return {cls:'done', label:`approved${pushed?' · pushed':''}`, r};
@@ -304,6 +304,7 @@ function netStatus(F, r){ // r: merged entry
 let MTIMES = {}, FEATURES = [], SEL = 0, SEL_SLUG = null, TAB = null, WARN = [], GIT = null, GITHUB_PRS = {}, GITHUB_FAILED = false;
 const $ = s => document.querySelector(s);
 
+const NO_PR_NOW = 'No PR in progress.';
 function render(){
   const app = $('#app');
   if (!FEATURES.length) { app.innerHTML = '<div class="empty">No spec-, slices-, loop- or slice-tdd- files in this worktree\'s plans dir yet.</div>'; return; }
@@ -333,6 +334,7 @@ function render(){
     const suite = gitRow(F, cur)?.suite;
     turn = `Your turn: review PR ${cur}` + (suite === 'running' ? ' (full suite still running)' : /^red/.test(suite||'') ? ' (full suite red)' : '');
   } else if (F.plan?.prs.length && F.plan.prs.every(p => prStatus(F,p.nn).cls === 'done')) turn = 'Every PR is past its boundary';
+  if (!cur && !turn && F.plan && GIT) sub = `<div class="sub"><div class="label">${NO_PR_NOW}</div></div>`;
   if (cur) {
     const r = gitRow(F, cur);
     if (S) {
@@ -402,7 +404,7 @@ function pane(F, tab, cur){
           ${l&&l.attempts.length>1?`<div class="eg">Attempts: ${l.attempts.map(inline).join(' → ')}</div>`:''}</div>`;}).join('');
   }
   if (tab==='slice') {
-    if (!cur) return `<div class="card muted">No PR in progress.</div>`;
+    if (!cur) return `<div class="card muted">${NO_PR_NOW}</div>`;
     const S = F.states[cur], pr = F.plan.prs.find(p=>p.nn===cur);
     let h = `<div class="card"><h2>PR ${cur} · ${esc(pr.slug)}</h2><div>${inline(pr.behavior)}</div>${githubLink(F,cur)}
       ${S?`<dl class="kv" style="margin-top:8px"><dt>Branch</dt><dd><code>${esc(S.branch)}</code></dd><dt>Phase</dt><dd>${inline(S.phaseNote)}</dd></dl>`:''}</div>`;
