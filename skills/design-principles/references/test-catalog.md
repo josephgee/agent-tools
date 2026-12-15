@@ -67,8 +67,9 @@ itself a design smell.
   perform the one action under test, check the outcome. When those blur together, a reader has
   to disentangle setup from assertion to see what is actually being proven. (Also met by
   Given/When/Then and Arrange/Act/Assert — the same shape under other names.)
-- **Heavy setup** — setup that is long or copied across many tests. First ask why the unit
-  needs that much world: usually it is *Complex test setup* (design catalog), a production
+- **Heavy setup** — setup the assertion never reads (it exists only so the unit can be built),
+  teardown that must undo it, or setup that one production change, such as a new constructor
+  parameter, forces many tests to edit. First ask why the unit needs that much world: usually it is *Complex test setup* (design catalog), a production
   design problem, as with the mock smell. A base class or helper hides it without fixing it.
   Setup that is merely repeated is *Duplicate Code*: pull it into a builder, but keep each
   test's own dependencies visible in the test.

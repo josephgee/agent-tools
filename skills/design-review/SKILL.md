@@ -150,6 +150,10 @@ one at a time: rate that low. Sources interleaved within one line or expression 
 hold them together: rate that at least medium, however short the unit is. A probe finding that
 is the root of others takes the root rating below instead.
 
+**Rate a heavy-setup finding by its cause, then by how many tests it reaches.** Setup that is
+only repeated: low. Setup the assertion never reads: medium. Teardown that must undo it: at
+least medium. Any of them is high when one production change forces many tests to edit their setup.
+
 Produce findings **ranked most-severe first**. For each:
 - **Name** the smell/principle (the precise term from the catalog), at the altitude it
   actually lives at. A symptom visible in one function may have its cause at the component
