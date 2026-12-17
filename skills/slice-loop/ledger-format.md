@@ -39,6 +39,9 @@ abandon. Never edited or summarized.
   While it runs, change nothing outside the plans dir.
 - No boundary over a red test. Review, commit fixes, squash, start the suite run, then present.
 - Abandon only on the user's confirmation, then run `references/abandon.md` as one step.
+- Before any message that stops for the user: one question, its options, your pick and why; what
+  a read-only command answers, run instead. Always ask before leaving the machine, discarding work
+  you didn't write, or choosing or abandoning a strategy.
 - The plan, this ledger and reports are never committed. Never `git add` or `clean -x` them.
 - A PR the user took by hand is theirs: write no code in it.
 - Push only a branch already on the remote, or on an approval answered *publish*, or when the

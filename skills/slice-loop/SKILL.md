@@ -19,6 +19,14 @@ read at every handoff.
 Each entry in the plan's `## PRs` list is a **PR**: usually a slice of deliverable behavior,
 sometimes — where its `Kind` says `refactor` or `scaffolding` — a change that isn't.
 
+**Before any message that stops for the user, check the draft.** It ends in one question naming
+the choice and the options, with what the user needs to judge them and your pick with its reason.
+Nothing in it is answerable by a read-only command, or by a local step a git command on this
+branch undoes: do that and report instead. Always ask before anything that leaves the machine
+(push, force push, opening a PR), discards work you didn't write, deletes or edits the plan or
+ledger beyond this skill's own writes, or chooses or abandons a strategy. A request to run a human
+proof is an instruction, not a decision.
+
 ## Files
 
 - **The plan** — written by `slice-plan`, in the format of its `plan-format.md`. `slice-plan` is a
@@ -110,8 +118,8 @@ and ledger as they stand:
 - Any earlier **Attempts** on this PR, with how each closed — after an abandon, this is why you
   are asking again.
 
-Then check which skill-shaped strategies this session actually has, and give one recommendation
-with a line of reason — the PR's shape is the evidence.
+Then check which skill-shaped strategies this session actually has, and pick one — the PR's
+shape is the evidence.
 
 | Strategy | Shape | Suits a PR that |
 |---|---|---|
@@ -267,9 +275,8 @@ Re-read the re-read set. Then:
    changes the design, rejects the slicing, reorders what's left, or calls the feature done early.
 
    **Ask keep or drop for each `always-there` proof laid for this PR** — its Net line, plus
-   entries a re-check laid on it — not yet committed or dropped, each with a recommendation and its
-   reason, and list the `change-only` ones as dropped, never asked. No answer is a drop; record
-   each as `untracked (dropped): <path>`.
+   entries a re-check laid on it — not yet committed or dropped, and list the `change-only` ones
+   as dropped, never asked. No answer is a drop; record each as `untracked (dropped): <path>`.
 
    **A change the user asks for here is an edit to this PR, on its branch — make it.** Stop the run,
    make the change, re-trace and run the net as step 1 does, rerun the tests it touches, amend it
@@ -279,7 +286,7 @@ Re-read the re-read set. Then:
    a signature, a moved responsibility, a new type or module — send the new diff through one
    design-review round as in step 2 before re-presenting. It is a re-slice instead only when it
    pulls in work another PR in the plan owns — then say which and ask.
-4. **Approval is one of two answers: *publish*, the default, or *hold*.** On either, first
+4. **Approval is one of two answers: *publish*, recommended, or *hold*.** On either, first
    **apply the keeps**, each `git -C "$top" add -f <path> && git -C "$top" commit --amend
    --no-edit`, then delete its exclude line and set its Net entry to `committed: <path>` — the run
    continues: the proof is already in it. Then **read the
