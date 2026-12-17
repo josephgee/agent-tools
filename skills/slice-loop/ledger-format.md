@@ -85,7 +85,7 @@ in one write; a PR's entry appears when its strategy is chosen.
 
 - R1 — PR 03: <observer> <behaviour> as today, at <place>
   - agent: <command or path, read-only | mutating> | none; human: <steps → what they see>
-  - committed | untracked: <path> — red against: <the deliberate break>
+  - committed: <path> | untracked: <path> | untracked (dropped): <path> — red against: <the deliberate break>
 
 ## Criteria
 
@@ -110,7 +110,7 @@ Set **Last updated** at each:
 - **Cutting the branch** — the PR's status to `in progress`.
 - **A guest's return** — the report copied in; the `Attempts` line closed with its Outcome.
 - **The boundary** — `Suite` set to `running: <dir>` at step 3, then status `shipped`, the
-  `Attempts` line closed, `PR` set, criteria ticked, backlog items.
+  `Attempts` line closed, `PR` set, criteria ticked, backlog items, each net proof's keep or drop.
 - **A background run's result** — `Suite` set to `green: <dir>` or `red: …, <dir>`, and back to
   `running: <dir>` at every restart.
 - **An abandon** — the abandoned `Attempts` line and the new strategy.

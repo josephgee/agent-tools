@@ -37,5 +37,7 @@ Set `top=$(git rev-parse --show-toplevel)` in the same call as each command.
    branch once the first reads `0`: it is the only check that the later PRs still hold.
 9. **Record it in the ledger**, under the PR's entry: a `Review changes` line per comment, with
    the comment in one line, what changed, the new net entries or `none`, and the run's result.
+   Ask keep or drop for each new `always-there` entry, as the boundary's step 3 does; a keep is
+   `git add -f` and a new commit, pushed with the fix.
    If the PR field reads `#<number>` or `branch only`, push `<NN-branch>` — new commits, no force needed. Every
    restacked later branch that is on the remote needs a force push: name them and ask.
