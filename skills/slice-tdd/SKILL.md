@@ -67,7 +67,7 @@ Write it to the block's report path in the block's six-heading format, every hea
 - **Criteria proof** — the Design section's `Criteria tests`, each line with the result SHIP
   recorded on it; in `yolo`, each row's agent proof marked `read-only` or `mutating`.
 - **Carry-forward** — `## Out of Scope` entries not already listed under this report's Review
-  heading, and every `## Earlier Tests Updated` line.
+  heading, every `## Earlier Tests Updated` line, and the `TIDY` section's `proven, not kept` line.
 - **Later-PR discoveries** — the `## Later-PR Discoveries` section.
 - **Learned** — the `Learned` line.
 
@@ -294,7 +294,8 @@ at step 4's check. The round count carries over; a resume never resets the cap.
    `structural-if-fixed` or `local`, and `extends` where it applies.
 2. **Triage every finding** into one of three: **fix**, **dismiss** with a one-line reason, or
    **backlog** it. The blind reviewer cannot see the plan and will rank two kinds of finding
-   highly; both are backlog entries however cheap. One asks to tighten an earlier slice's or the
+   highly; both are backlog entries however cheap. A finding that asks for a test listed under
+   `TIDY`'s `proven, not kept` is dismissed, citing that line. One asks to tighten an earlier slice's or the
    steel thread's test to assert exactly the current output — that test pins the seam, not the
    content. The other asks for behavior this slice does not have,
    such as a missing error path. An `extends` finding that holds is a fix covering the existing
@@ -341,8 +342,8 @@ boundary:
    their confirmation.
 2. **Unit tests** — the slice's tests (in `yolo`, only pins and persisted proofs) and the targeted
    tests for every change since the design commit (review and lint fixes included) green on the
-   final code. Write each `Criteria tests` line's result onto it — `pass`, or the row's Status in
-   `yolo` — for the report. Not the full suite: the host starts that in the background once you hand back.
+   final code. Write each `Criteria tests` line's result onto it — `pass`, `proven, not kept` for
+   a test TIDY deleted, or the row's Status in `yolo` — for the report. Not the full suite: the host starts that in the background once you hand back.
 3. **Lint** — clean per REVIEW, or `none found`.
 4. **Review** — REVIEW's findings all fixed, dismissed with a reason, backlogged, or listed under
    `Open at cap`.

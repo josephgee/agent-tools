@@ -101,7 +101,11 @@ block keeps paragraphs **1, 2, 3 and 5**, numbered as such:
 > you changed, picked with the runner's own file or directory filter. **Do not run the full suite**,
 > even where your own rules say to: the host runs it after you hand back. On a `refactor` or
 > `scaffolding` PR, the whole obligation is that the existing tests over the restructured code stay
-> green — no new behavior, so no new test. Never hand back with a test red.
+> green — no new behavior, so no new test. A `change-only` test — one that exists only because of
+> this change, such as a removed feature's absence — proven to fail (red, or under a mutation),
+> then passing, and deleted before you hand back, counts when your report lists it as `proven, not
+> kept`. Never hand back
+> with a test red.
 >
 > **The regression net proofs above are part of your targeted tests, and you never weaken one,
 > whatever your own rules say.** Each pins how another consumer of this code behaves today. A red

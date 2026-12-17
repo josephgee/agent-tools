@@ -16,8 +16,10 @@ Whatever builds a PR owes exactly five things:
    even for `direct`: the boundary ticks a criterion only where a passing test satisfies it. **For a
    `refactor` or `scaffolding` PR** the obligation is instead that the existing tests over the
    restructured code stay green. **For a `yolo` PR** the passing test is replaced by its acceptance
-   proofs passing — agent-run or user-confirmed — and those tick its criteria. Those two carve-outs
-   are the only ones.
+   proofs passing — agent-run or user-confirmed — and those tick its criteria. **A `change-only`
+   test** — one that exists only because of this change, such as a removed feature's absence — is
+   proven to fail (red, or under a mutation), then passing, and deleted before hand-back; listed as `proven, not kept`, it ticks its
+   criterion. Those three carve-outs are the only ones.
    **The regression net is the exception: never weaken a net proof.** The net's agent proofs the
    host names are part of the targeted tests, and one that turns red means this PR breaks another consumer: fix the
    code, or hand back `blocked`. A committed proof may change structure only — moved, merged into a
