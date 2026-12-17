@@ -59,23 +59,30 @@ An entry is an acceptance test for a flow the change is not meant to alter.
   scripted. If it can't, leave the agent side blank. Never substitute an easier check that proves
   something narrower: a 200 response standing in for "the admin sees the card" is the substitution
   to refuse. Mark each agent proof `read-only`, or `mutating` if it writes to a real system.
+- **Shape:** an agent proof is `always-there` if, after merge, it would read as a normal suite
+  test to someone who never saw this change — test and file named for the behaviour, not the entry
+  ID — and the suite's harness can reproduce the break; otherwise `change-only`. A trace records
+  the shape intended; laying confirms or corrects it.
 
 ## Laying
 
 For each entry, on the branch where it will run:
 
-1. **Write its proofs, then run them on the code as it stands.** If the change hasn't landed yet,
-   they pass. If it has and a proof fails, the change already breaks that flow. Report it as a
-   found regression and don't lay over it.
+1. **Write its proofs, then run them on the code as it stands.** Write each agent proof in a new
+   file beside the existing tests for that flow's page or route, in their style — none there:
+   beside the nearest tests the same runner picks up; a `change-only` proof outside the runner
+   puts its run command in `agent:`. Never inside a tracked file: an unkept proof must stay
+   untracked and excluded, and one inside a tracked file can't. If the change hasn't landed yet,
+   they pass. If it has and a proof fails, the change
+   already breaks that flow. Report it as a found regression and don't lay over it.
 2. **Prove it red.** Break exactly the dependency at risk (remove the provider, revert the earlier
    fix), run the proof, and check that it fails *because of that break* and not for some other
    reason. Then `git restore` the break and run it green again. A proof with no agent side is run
    by the user, or by you driving the system by hand. A proof that stays green under the break is
-   rewritten, not kept.
+   rewritten, not kept — re-shaped `change-only` if the suite's harness masks the break.
 3. **Ask the user, per agent proof, whether it joins the permanent suite.** There is no default.
    Automated acceptance tests catch real breaks and cost upkeep: environment-specific, slow, often
-   fragile. A kept proof is committed on the branch. Otherwise, leave it where its runner finds it,
-   append its path to `"$(git rev-parse --git-path info/exclude)"`, and confirm with
+   fragile. A kept proof is committed on the branch. Otherwise, append its path to `"$(git rev-parse --git-path info/exclude)"`, and confirm with
    `git check-ignore -q <path>`, so a later `git add -A` doesn't sweep it in.
 
 **Re-running the net later:** run every `read-only` agent proof on every check. A human-only or
@@ -109,6 +116,7 @@ and commits each proof the user keeps, deleting its exclude line.
   - at risk: <dependency or earlier fix>
   - human: <steps → what they see>
   - agent: <command or path, read-only | mutating> | none
+  - shape: always-there | change-only: <why always-there can't catch the break>   (agent proof only)
   - laid: committed | untracked: <path> — red against: <the break>   (lay only)
 
 ### Existing entries reached
