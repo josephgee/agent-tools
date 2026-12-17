@@ -17,6 +17,13 @@ Two words are kept apart throughout: **the host** is the loop that handed you th
 your report; **the main session** is you, running this skill, as opposed to the subagents you
 delegate to.
 
+**Before any message that stops for the user, check the draft.** It ends in one question naming
+the choice and the options, with what the user needs to judge them and your pick with its reason.
+Nothing in it is answerable by a read-only command or a `read-only` proof (not while the host's
+suite run is using the tree), or has one sensible answer: do it and report instead. The design
+gate, a departure and a `mutating` proof always ask.
+A request to walk a human proof is an instruction, not a decision.
+
 Three modes, chosen by the host, differing in one thing — **what the slice is proven against**:
 
 - **`acceptance`**: acceptance tests a human can run and observe, written before any
@@ -209,17 +216,17 @@ repository." Reading code is fine; probing behavior by running it waits for BUIL
 3. **Re-read the Rules in Force header, read the draft and the review findings into the main
    session, then triage** — fix, or
    dismiss with a stated reason, recorded in the state file. In `yolo`, a draft with logic of its
-   own — a branch, a transformation — is a finding: that logic needs unit tests, so the slice
-   needs another mode. These are the only pieces of the
+   own — a branch, a transformation — is a finding: that logic needs unit tests, so report
+   `yolo — blocked: needs <mode>` per *Hosted*, and the host asks. These are the only pieces of the
    design work that enter the main session's context. If a finding demands more research, loop back
    through step 1. **Re-review (repeat step 2) when the revision changes the approach, the
    interface, or the rejected alternative; otherwise skip it.**
 4. **`acceptance` and `yolo` modes: re-read the Rules in Force header, then hold the human review gate, in the main
-   session, never delegated.** Present the design doc and stop. It has already been vetted against
-   design-principles and codebase patterns, so the gate is about direction and trade-offs. Also
-   ask the user which acceptance proofs, if any, should be persisted as automated tests in the
-   suite. There is no default: automated acceptance tests can be fragile, expensive, and specific
-   to the environment, so it is a per-slice conversation. Record the answer in the state file's
+   session, never delegated.** Present the design doc and stop on one question: agree to the
+   design, persisting which acceptance proofs as suite tests? It has already been vetted against
+   design-principles and codebase patterns, so the gate is about direction and trade-offs. Give
+   your pick per row with its reason — fragile, slow or tied to an environment weighs against —
+   and never persist or skip one without their answer. Record the answer in the state file's
    Design section; any you keep are written in BUILD like other tests. Do not proceed to BUILD until
    the user agrees; silence is not agreement. On pushback, a small revision you make directly; one
    that needs more research or a rethink goes back through step 1, review included.
@@ -258,7 +265,8 @@ pin; a resumed delegate gets that from RED's per-test table instead. The phases 
    phase, or `To fix` entries moved), is a progress report, not an end: send a fresh subagent with
    the same bundle, at most three times in a row. Without progress, it is a failed check. If either check fails,
    send a fresh subagent once more with the same bundle (it resumes from the state file); a second
-   failure stops the slice — tell the user what you found, and do not hand back over a dirty tree.
+   failure stops the slice — tell the user what you found and ask: you clean the tree and
+   re-delegate, or they take it; never hand back over a dirty tree.
 3. **Act on the return.**
    - **`exit`** — go on to REVIEW. The code itself is read only by REVIEW's subagent.
    - **`departure`** — the implementation needs something the agreed design doesn't cover. Take
@@ -340,7 +348,8 @@ boundary:
 1. **Acceptance tests** (not `internal`) — run every row from ACCEPT that has an agent proof,
    against the finished code; set each row's Status to `pass`/`fail`. For every row with a
    blank agent proof, walk the human proof with the user and set `pass: user-confirmed` only on
-   their confirmation.
+   their confirmation. A `mutating` row runs only on the user's yes, asked with what it writes
+   and where.
 2. **Unit tests** — the slice's tests (in `yolo`, only pins and persisted proofs) and the targeted
    tests for every change since the design commit (review and lint fixes included) green on the
    final code. Write each `Criteria tests` line's result onto it — `pass`, `proven, not kept` for

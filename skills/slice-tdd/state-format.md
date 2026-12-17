@@ -16,8 +16,9 @@ milestone and ladder drop, each delegate's return, each REVIEW round, and SHIP.
 - `acceptance`: acceptance tests first, human proof never weakened, no BUILD until the user agrees.
   `internal`: the behavior list is the target; a departure goes to the user when BUILD returns it.
   `yolo`: `acceptance` with no unit tests; its acceptance proofs are the only proof, never weakened.
-- The main session triages and asks; delegates research, review, build and fix. It reads results and this
-  file, never the diff. Every phase's closing commit sets the next phase.
+- The main session triages and asks; delegates research, review, build and fix; reads results and
+  this file, never the diff. Every stop: one question, options, pick and why; do what a read-only
+  command or one sensible answer settles; the gate, a departure and a `mutating` proof ask.
 - Keep existing behavior the slice sentence doesn't change; reshape structure, earlier slices'
   included. An earlier test it breaks: fixture first, else narrow, never weaker; committed alone.
 - Pin untested code before changing it: MAKE ROOM's, and an `extends` fix's instances. New interfaces get raising stubs; a RED test
