@@ -11,7 +11,11 @@ into a shared top-level code directory. A tool *you* run, not an agent, lives be
 `docs/<tool>/` on the same terms (e.g. `docs/flow-view/`).
 
 See `README.md` for what this repo is and how things get installed. This file covers how to work
-within it. Design notes for larger efforts live in `docs/designs/`.
+within it. Design notes for larger efforts live in `docs/designs/`, and so does the spec of every
+delivered feature built here: once its PRs merge, move the spec there before cleanup deletes the
+plans directory's files — with the plan's criteria if they changed during the build, and Status
+`delivered YYYY-MM-DD — <PR refs>` — and commit it. It records the failures each rule answers,
+which *Delete before you add* needs before a passage can be cut. Plans and ledgers are deleted.
 
 ## Rules
 
