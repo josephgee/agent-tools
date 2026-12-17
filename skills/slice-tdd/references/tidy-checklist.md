@@ -29,7 +29,7 @@ tests* is skipped):
 
 ## Test Code
 
-Run these over RED's tests as a set. Each maps to a fuller entry in the `design-principles`
+Apply the standard's *Comments* rule to the tests too, same scope. Run these over RED's tests as a set. Each maps to a fuller entry in the `design-principles`
 skill's `test-catalog.md` — invoke it for the precise definition; the triggers below are the
 floor.
 

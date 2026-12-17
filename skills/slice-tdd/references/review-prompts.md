@@ -63,6 +63,8 @@ produced it. It checks whether the diff holds up on its own, to someone who neve
   executor updated — that change gets no other review.
 - The slice's tests, if any (none in `yolo`), and any pins from MAKE ROOM, as part of that diff.
 - Access to `design-principles` and `design-review`'s vocabulary for naming what it finds.
+- `<standard-path>`: `../../refactor/references/standard.md`, resolved from this file to an
+  absolute path — the one rule set for comments.
 - Read access to the repository except `<plans-dir>/` and the Session's `Design` path, to find
   what the diff's patterns already have elsewhere. Blindness is to the plan, not to the code.
   `<plans-dir>` is the state file's directory; with Design `none`, delete
@@ -79,7 +81,11 @@ diff and tests say for themselves.
 > vocabulary). You are seeing only the code and its tests — no design document, no plan, no
 > feature description. Assess it on its own terms: naming, structure, test quality (FIRST,
 > behavioral-not-wiring), duplication, and whether the tests actually pin the behavior the code
-> implements. Report findings ranked by severity, each with what's wrong and why it matters, and
+> implements. Judge every comment the diff adds, one by one, against the *Comments* rule in
+> `<standard-path>`: each it would delete is a finding naming file:line, what the comment carries,
+> and where the code should say it instead (a name, an extracted function, a type), tagged by the
+> size of that change. Report findings
+> ranked by severity, each with what's wrong and why it matters, and
 > tag each one `structural-if-fixed` (fixing it would move responsibilities, add or merge types,
 > or change contracts) or `local`. Where a finding is a shape the diff repeats — a test shape,
 > a setup, a file beside one that covers the same thing — and the repository already repeats it,
