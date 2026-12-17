@@ -29,13 +29,20 @@ duplication > fewest elements. Never trade clarity for less duplication.
   in the order the caller uses them. A variable is declared next to its first use. Where the
   language or the project's lint config dictates order (definition before use), follow it. Don't
   reorder code outside the scope to comply.
-- **Comments**: delete every comment on lines the scope adds or rewrites. Where does the code need to be more
-  expressive to make up for it? Do that. Decision context (why this change, what was rejected)
-  goes in the log, not back into the code. If a hazard can only be flagged at the edit site
-  and no name, type, or failing test can carry it, do not keep a comment — list it (file:line,
-  why) in the log for the user to decide. Not comments: tool and build directives (`//go:build`,
-  `# noqa`, `eslint-disable`, `# type: ignore`, pragmas), doctests, and API docs a generator
-  publishes — they are behavior, and stay.
+- **Comments**: a comment on lines the scope adds or rewrites is a cue that something needs
+  saying, not the place to say it. Move what it carries to the first of these that can hold it; only
+  the last keeps a comment:
+  1. **Remove the hazard** it warns of — make the misuse impossible to write — or pin it with a
+     test that fails on the misuse, where the file that sent you here lets you add tests.
+  2. **Say it in the code** — a name, an extracted function, a type.
+  3. **Decision context** (why this change, what was rejected) — the log, bound for the commit
+     message.
+  4. **A short comment** — one line at the edit site, only for a hazard 1 and 2 could not carry;
+     list it in the log as `comment kept: file:line — <what blocked removing it and naming it>`.
+
+  Not comments: tool and build directives (`//go:build`, `# noqa`, `eslint-disable`,
+  `# type: ignore`, pragmas), doctests, and API docs a generator publishes — they are behavior,
+  and stay.
 - **Delete first.** Candidates are everything the scope adds or changes, and anything it may have
   made redundant — a branch, parameter, type, concept, helper. An argument that something earns its
   place is not evidence; one can always be made. Act by what is known about each candidate:

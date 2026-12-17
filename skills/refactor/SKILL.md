@@ -71,7 +71,8 @@ and revert that commit.
 
 Apply [references/standard.md](references/standard.md) as you go, not as a pass at the end — it
 is the standard the result is held to. For it, **the scope** is the code your steps rewrite, and
-**the log** is the report below. When you need the precise name for why something is wrong (why a
+**the log** is the report below; a pin the standard asks for is not yours to write — the hazard
+falls to the next rung, and the missing pin goes to `Unpinned`. When you need the precise name for why something is wrong (why a
 function feels too big, which smell this is), use the `design-principles` skill's
 `design-catalog.md`, starting at "When a unit feels too big".
 
@@ -88,10 +89,10 @@ Report briefly:
 
 - **What changed** — the moves, in one line each, the commit range `<sha>..HEAD`, and the net line
   count. Offer to squash; don't push.
-- **Decisions and hazards** — decision context and edit-site hazards (file:line) the standard
-  routed here.
+- **Decisions and kept comments** — decision context for the commit message, and each
+  `comment kept` line the standard routed here.
 - **Unpinned** — behavior the net doesn't cover: gaps carried from backfill-tests, gaps the user
-  chose to proceed past, and missing pins found while deleting.
+  chose to proceed past, and missing pins the standard logged.
 - **Bugs found** — left in place, each with how to reproduce it.
 - **Noticed, not done** — out-of-scope candidates, including `deletion candidate (unpinned)`
   entries from the standard.

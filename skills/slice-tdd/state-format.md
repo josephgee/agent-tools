@@ -164,7 +164,7 @@ main session that REVIEW has started. -->
 
 ## Learned
 
-<Decision context worth carrying into the squash commit, and `hazard: file:line — why` lines, or
+<Decision context worth carrying into the squash commit, and `comment kept` lines, or
 "no surprises". The report carries it to the host, which folds it into the squash commit.>
 
 ## Current Position

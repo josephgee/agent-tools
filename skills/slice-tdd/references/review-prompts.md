@@ -82,9 +82,8 @@ diff and tests say for themselves.
 > feature description. Assess it on its own terms: naming, structure, test quality (FIRST,
 > behavioral-not-wiring), duplication, and whether the tests actually pin the behavior the code
 > implements. Judge every comment the diff adds, one by one, against the *Comments* rule in
-> `<standard-path>`: each it would delete is a finding naming file:line, what the comment carries,
-> and where the code should say it instead (a name, an extracted function, a type), tagged by the
-> size of that change. Report findings
+> `<standard-path>`: each it would not keep is a finding naming file:line, what the comment
+> carries, and where the rule's order puts it, tagged by the size of that change. Report findings
 > ranked by severity, each with what's wrong and why it matters, and
 > tag each one `structural-if-fixed` (fixing it would move responsibilities, add or merge types,
 > or change contracts) or `local`. Where a finding is a shape the diff repeats — a test shape,
