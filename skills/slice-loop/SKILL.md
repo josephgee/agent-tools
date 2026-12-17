@@ -252,10 +252,16 @@ Re-read the re-read set. Then:
    safety line.
 
    **Then start the full-suite run in the background**, per
-   [The background suite run](#the-background-suite-run), present the PR for review — asking *publish* or *hold* (step 4) — and stop,
+   [The background suite run](#the-background-suite-run), present the PR for review — asking
+   keep or drop per net proof (below) and *publish* or *hold* (step 4) — and stop,
    telling the user the suite is running in this tree — with, when step 2 was skipped, the guest's
    dismissed findings and their reasons, and anything left open at its cap. This is where the user
    changes the design, rejects the slicing, reorders what's left, or calls the feature done early.
+
+   **Ask keep or drop for each `always-there` proof laid for this PR** — its Net line, plus
+   entries a re-check laid on it — not yet committed or dropped, each with a recommendation and its
+   reason, and list the `change-only` ones as dropped, never asked. No answer is a drop; record
+   each as `untracked (dropped): <path>`.
 
    **A change the user asks for here is an edit to this PR, on its branch — make it.** Stop the run,
    make the change, re-trace and run the net as step 1 does, rerun the tests it touches, amend it
@@ -265,7 +271,10 @@ Re-read the re-read set. Then:
    a signature, a moved responsibility, a new type or module — send the new diff through one
    design-review round as in step 2 before re-presenting. It is a re-slice instead only when it
    pulls in work another PR in the plan owns — then say which and ask.
-4. **Approval is one of two answers: *publish*, the default, or *hold*.** On either, **read the
+4. **Approval is one of two answers: *publish*, the default, or *hold*.** On either, first
+   **apply the keeps**, each `git -C "$top" add -f <path> && git -C "$top" commit --amend
+   --no-edit`, then delete its exclude line and set its Net entry to `committed: <path>` — the run
+   continues: the proof is already in it. Then **read the
    run's status file** — red here is *Red before approval* in
    [references/background-suite.md](references/background-suite.md); absent or still running is
    fine, carry on. If that red fix changed the commit, present it again and ask again: the user
@@ -308,8 +317,8 @@ first, from a clean tree with no background run going:
   entry, and names the existing entries the change reaches: re-run those that are human-only or
   `mutating` with the user now.
 
-Then work through its **Needs the user** list with the user, in-session. Copy its report into the ledger's Net section, and add each `read-only` agent proof to the
-Session's **Net runner**. Kept proofs are committed on the branch as `net: <entry ID>`. A new entry
+Then run its **Needs the user** list with the user, in-session. Copy its report into the ledger's Net section, and add each `read-only` agent proof to the
+Session's **Net runner**. Every proof stays untracked until the boundary asks to keep it. A new entry
 is also added to the plan's Regression Net and to this PR's Net line: the one plan write outside
 re-slicing. Tell the user.
 

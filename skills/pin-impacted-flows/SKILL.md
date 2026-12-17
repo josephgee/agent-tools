@@ -80,10 +80,14 @@ For each entry, on the branch where it will run:
    reason. Then `git restore` the break and run it green again. A proof with no agent side is run
    by the user, or by you driving the system by hand. A proof that stays green under the break is
    rewritten, not kept — re-shaped `change-only` if the suite's harness masks the break.
-3. **Ask the user, per agent proof, whether it joins the permanent suite.** There is no default.
-   Automated acceptance tests catch real breaks and cost upkeep: environment-specific, slow, often
-   fragile. A kept proof is committed on the branch. Otherwise, append its path to `"$(git rev-parse --git-path info/exclude)"`, and confirm with
-   `git check-ignore -q <path>`, so a later `git add -A` doesn't sweep it in.
+3. **Exclude every proof**: append its path to `"$(git rev-parse --git-path info/exclude)"` and
+   confirm with `git check-ignore -q <path>`, so a later `git add -A` doesn't sweep it in.
+4. **Keep only on the user's yes**, per `always-there` agent proof — asked when the change is
+   presented for review, by the caller if there is one, else by you once laying is done. Recommend
+   keep for a `read-only` proof the suite's normal runner runs with no special environment; drop
+   for one that is `mutating`, slow, or tied to an environment — upkeep that outweighs the breaks
+   it catches. A kept proof is committed, its exclude line deleted.
+   A `change-only` proof is never kept, and never asked about.
 
 **Re-running the net later:** run every `read-only` agent proof on every check. A human-only or
 `mutating` proof is re-run only when a trace says the change reaches its dependency, since each
@@ -97,14 +101,12 @@ there, so **ask nothing**:
 
 - Do everything that needs no one: the trace, writing the proofs, and proving every agent proof
   red.
-- Leave every proof untracked and excluded (*Laying* step 3, the not-kept branch). Keeping one is
-  the user's call, made through the caller.
-- Return the report with a **Needs the user** section: each agent proof awaiting the keep decision,
-  and each human-only proof with its steps, the exact break to apply, and what failing looks like.
+- The caller asks *Laying* step 4.
+- Return the report with a **Needs the user** section: each human-only proof with its steps, the
+  exact break to apply, and what failing looks like.
   The tree is left clean, with every break restored.
 
-The caller then works through that list with the user, applying and restoring each break itself,
-and commits each proof the user keeps, deleting its exclude line.
+The caller runs that list with the user, applying and restoring each break itself.
 
 ## Report
 
@@ -126,7 +128,7 @@ and commits each proof the user keeps, deleting its exclude line.
 <a flow already broken by the change, with the failing proof, or none>
 
 ### Needs the user   (subagent only)
-<agent proofs awaiting the keep decision; human-only proofs: steps, the break to apply, the failure to expect>
+<human-only proofs: steps, the break to apply, the failure to expect>
 
 ### Out of scope
 <risks in a unit's own logic: unit-test backfill, not this net>
