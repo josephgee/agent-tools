@@ -295,7 +295,9 @@ at step 4's check. The round count carries over; a resume never resets the cap.
 2. **Triage every finding** into one of three: **fix**, **dismiss** with a one-line reason, or
    **backlog** it. The blind reviewer cannot see the plan and will rank two kinds of finding
    highly; both are backlog entries however cheap. A finding that asks for a test listed under
-   `TIDY`'s `proven, not kept` is dismissed, citing that line. One asks to tighten an earlier slice's or the
+   `TIDY`'s `proven, not kept` is dismissed, citing that line. A comment finding is fixed —
+   dismissed only for a non-comment under the standard (directive, doctest, published API doc), as
+   `comment kept: file:line — why`. One asks to tighten an earlier slice's or the
    steel thread's test to assert exactly the current output — that test pins the seam, not the
    content. The other asks for behavior this slice does not have,
    such as a missing error path. An `extends` finding that holds is a fix covering the existing

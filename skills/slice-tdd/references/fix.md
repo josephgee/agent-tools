@@ -37,6 +37,10 @@ before review fix`, and return here. Pinning past a few commits counts as giving
 Then make the fix, run the targeted tests, and commit it alone when they are green: `slice-tdd: review fix — <what>` or `slice-tdd: lint fix — <what>`. A step that breaks a
 test that passed before it and survives one repair attempt is discarded per
 [discard.md](discard.md); retry it once in smaller steps, and if that fails too, give up on it.
+A fix adds no comment and deletes any on lines it rewrites, per *Comments* in
+[refactor's standard](../../refactor/references/standard.md) — moving what each one carried into
+the code first, as a comment finding names; a hazard goes on `Learned` as
+`hazard: file:line — why`.
 Never touch a test except to fix a finding about that test, or to change the structure of a test
 a fix reshapes or an `extends` finding names, assertions unchanged. Log every test outside the
 slice you touch on `## Earlier Tests Updated`. Never weaken an assertion to make a

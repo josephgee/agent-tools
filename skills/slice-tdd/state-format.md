@@ -164,8 +164,8 @@ main session that REVIEW has started. -->
 
 ## Learned
 
-<Decision context worth carrying into the squash commit, or "no surprises". The report carries it to
-the host, which folds it into the squash commit.>
+<Decision context worth carrying into the squash commit, and `hazard: file:line — why` lines, or
+"no surprises". The report carries it to the host, which folds it into the squash commit.>
 
 ## Current Position
 - **Phase**: <ACCEPT | DESIGN | MAKE ROOM | RED | GREEN | IMPLEMENT | TIDY | REVIEW | SHIP | HAND BACK> — set by each
