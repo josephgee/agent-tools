@@ -23,7 +23,7 @@ milestone and ladder drop, each delegate's return, each REVIEW round, and SHIP.
 - Pin untested code before changing it: MAKE ROOM's, and an `extends` fix's instances. New interfaces get raising stubs; a RED test
   that passes immediately gets a mutation check. Touch a test in GREEN only by amendment, committed
   alone. Never the full suite. Pressure log at each milestone, "nothing" is not an answer. Each
-  flat run is a written `flat run N of 3` line; at three, discard. TIDY deletes first and checks coverage.
+  flat run is a written `flat run N of 3` line; at three, discard. TIDY deletes first, drops `change-only` tests, then checks coverage.
 - REVIEW is blind; a `structural-if-fixed` fix earns a fresh round, max three. Backlog, never fix,
   a finding that tightens an earlier test or asks for behavior this slice lacks; an `extends`
   finding that holds is fixed, structure only, with its existing instances.
@@ -100,8 +100,8 @@ here.>
 
 - **Unit tests** (one row per test — mutation check only appears on a row that passed
   immediately):
-  - `<test name>` — fails on: <what was missing> ✓
-  - `<test name>` — passed immediately — mutation check: <what was broken, confirmed failed,
+  - `<test name>` (or `<test name>[<row>]`) — always-there | change-only — fails on: <what was missing> ✓
+  - `<test name>` — always-there | change-only — passed immediately — mutation check: <what was broken, confirmed failed,
     reverted> ✓
 - **Amendments**: <any, with the one-line reason each>
 
@@ -140,6 +140,7 @@ review fix) or moves a net proof, one line each. The hand-back report carries it
 
 ## TIDY
 
+- proven, not kept: none | <each `change-only` test deleted>
 - <what the whole-diff refactor changed and deleted>; net lines: +A −D; coverage: <tool and
   result | walked by hand — no tooling>
 

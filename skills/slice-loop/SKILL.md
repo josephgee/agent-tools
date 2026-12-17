@@ -175,7 +175,8 @@ takes, per that file's *Which shape carries which obligation*. Then:
 
 - **Close the Attempts line yourself**, when the work is done and the targeted tests are green:
   `<strategy> — handed back`, or `<strategy> — blocked: <what stopped it>`. Record any backlog item
-  or later-PR discovery in the ledger directly. Leave the line open and a resume rebuilds the PR.
+  or later-PR discovery in the ledger directly, and any `change-only` test dropped as `proven, not
+  kept` under Criteria proof. Leave the line open and a resume rebuilds the PR.
 - **For `hand` and `navigator`, first confirm the work is committed on the branch, and commit it
   yourself if it is not** — `git -C "$top" status --short` and
   `git log --oneline <previous-pr-branch>..HEAD`. An uncommitted PR fails the boundary's squash, and

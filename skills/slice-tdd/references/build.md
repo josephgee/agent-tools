@@ -97,6 +97,16 @@ Record what was pinned and refactored under the state file's `MAKE ROOM`, set th
    - computes its expected value independently, never by repeating the implementation's math;
    - cleans up only what it created.
 
+   Label each test — each row, in a table test — in the `RED` section: `always-there` if it would
+   belong in the suite had the code always been this way, `change-only` if it exists only because
+   of this change — a removed feature's absence, the complement of a positive test ("unlocked rows
+   show no lock" beside "locked rows show a lock"), a before/after comparison. For a negative test,
+   ask: would it still pass had this slice's feature never been written? Then it is `change-only`,
+   unless it pins a guard this slice adds — a check that rejects or filters, such as a permission
+   or a validation; the other side of the slice's own branch is not one. Persisted acceptance
+   proofs are `always-there`, never deleted here: the user chose to keep them. Label every test
+   BUILD adds later — an amendment, a coverage test — the same way, in this table.
+
    Writing them is a design act: if setup grows convoluted or assertions contort, the interface is
    failing its first contact — revise it now, inside the agreed shape, or return `departure` if
    the fix leaves it.
@@ -209,7 +219,9 @@ Record what was pinned and refactored under the state file's `MAKE ROOM`, set th
    [tidy-checklist.md](tidy-checklist.md) — read it now — and Simple Design priority: tests pass >
    intention clear > no duplication > fewest elements. Clean tree before each step, commit after
    each green one: `slice-tdd: tidy — <what>`.
-2. **Coverage over the diff** — skipped in `yolo`, recorded as `coverage: n/a — yolo`; there,
+2. **Delete every `change-only` test** — skip if none — and list each under the `TIDY` section's
+   `proven, not kept`; commit: `slice-tdd: drop change-only tests for <slice-slug>`.
+3. **Coverage over the diff** — skipped in `yolo`, recorded as `coverage: n/a — yolo`; there,
    step 1 is guarded only by the targeted tests and `read-only` agent proofs, so rerun them after
    each step.
    Elsewhere: where the project has coverage tooling, run it over the slice's
@@ -217,9 +229,10 @@ Record what was pinned and refactored under the state file's `MAKE ROOM`, set th
    speculative, or missing a test; decide which, and delete it or add the test. A guard against a
    late or racing call is reachable: pin it. A test added here must trace to the
    behavior sentence, a criterion, or a target row; never a trivial test to silence the tool.
+   A path only a dropped `change-only` test reached is not a finding: note it in the result.
    Where there is no tooling, walk the diff's branches and say so — never claim the mechanical
    check ran when it didn't.
-3. Record in the state file's `TIDY` line what changed, the slice's net lines
+4. Record in the state file's `TIDY` line what changed, the slice's net lines
    (`git diff --shortstat` against the base, state file excluded), and how coverage was checked
    (tool, or walked by hand). Re-run the targeted tests, set the phase to REVIEW, commit
    (`slice-tdd: tidy for <slice-slug>`), and return `exit`.
