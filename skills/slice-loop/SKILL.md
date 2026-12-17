@@ -1,9 +1,9 @@
 ---
 name: slice-loop
 description: "Builds an agreed slice-plan plan one PR at a time: chooses the implementation strategy separately for each PR — a test-first guest skill, the agent directly, the user by hand — cuts a stacked branch per PR, hands it to that executor, reviews, squashes and publishes it (pushes the branch, opens the PR) at the boundary unless the user holds it, runs the full suite in the background, and rolls back a strategy that proves wrong without losing the record of what was tried. Use when there is an agreed slices-*.md plan to build, or the user asks to build, execute or continue a sliced plan. Does not plan: with no agreed plan, use slice-plan first."
-compatibility: "Requires slice-plan — it reads its plan format and slicing doctrine, and builds only a plan it agreed. Requires design-review (and design-principles) and subagent delegation, for the boundary's design review of the PR diff; pin-impacted-flows, which lays and re-checks each PR's regression net; and git, whose branches and `git restore` make a strategy change reversible. Strategies: whatever the session has."
+compatibility: "Requires slice-plan — it reads its plan format and slicing doctrine, and builds only a plan it agreed. Requires design-review (and design-principles) and subagent delegation, for the boundary's design review of the PR diff; pin-impacted-flows, which lays and re-checks each PR's regression net; refactor's standard, for the boundary's comment judgment; and git, whose branches and `git restore` make a strategy change reversible. Strategies: whatever the session has."
 metadata:
-  soft-deps: slice-plan design-principles design-review pin-impacted-flows
+  soft-deps: slice-plan design-principles design-review pin-impacted-flows refactor
 ---
 
 # Slice Loop
@@ -229,13 +229,20 @@ Re-read the re-read set. Then:
    `$(git rev-parse --show-toplevel)` unexpanded: the subagent's shell evaluates it in its *own*
    working directory, and `design-review` returns a confident report about code you did not write.
    **State that path as the subagent's working directory.** Focus it on the statement, name,
-   function and class altitudes — one PR is too small for component-level findings.
+   function and class altitudes — one PR is too small for component-level findings. Have it judge
+   every comment the diff adds against the *Comments* rule in `../refactor/references/standard.md`
+   (resolve it to an absolute path and paste that in): each it would not keep is a finding naming
+   what the comment carries and where the rule's order puts it.
    **You triage the result** — fix what is cheap while the tests are green, **committing the fixes
    on the branch**, and turn the rest into ledger backlog entries. Two findings are backlog entries
    however cheap, and the reviewer, which cannot see the plan, will rank both highly: one that wants
    an earlier PR's or the steel thread's test tightened to assert exactly the current output (that
    test pins the seam, not the content — `slicing.md`, §"A thread's test must survive being
    thickened"), and one that asks for behavior this PR does not have (*Kitchen sink*, same file).
+   A comment finding is never backlogged: move what the comment carries where the rule puts it —
+   reading the standard directly, never invoking `refactor`; a boundary fix may add a pin test —
+   and log a kept one in the PR's Learned as the rule's `comment kept` line. Under `hand` or
+   `navigator` the user makes each move; you name the rung.
 3. **Squash the PR to one commit — before the user sees it.** **First confirm the tree is clean**
    (`git -C "$top" status --short` shows nothing), and that
    `git -C "$top" diff --stat <previous-pr-branch> HEAD -- <plans-dir>/` adds no file a guest left
@@ -254,8 +261,9 @@ Re-read the re-read set. Then:
    **Then start the full-suite run in the background**, per
    [The background suite run](#the-background-suite-run), present the PR for review — asking
    keep or drop per net proof (below) and *publish* or *hold* (step 4) — and stop,
-   telling the user the suite is running in this tree — with, when step 2 was skipped, the guest's
-   dismissed findings and their reasons, and anything left open at its cap. This is where the user
+   telling the user the suite is running in this tree. Show every `comment kept` line in the PR's
+   Learned, and, when step 2 was skipped, the guest's dismissed findings and their reasons, and
+   anything left open at its cap. This is where the user
    changes the design, rejects the slicing, reorders what's left, or calls the feature done early.
 
    **Ask keep or drop for each `always-there` proof laid for this PR** — its Net line, plus

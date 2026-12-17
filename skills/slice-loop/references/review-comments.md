@@ -18,7 +18,9 @@ Set `top=$(git rev-parse --show-toplevel)` in the same call as each command.
    then `git -C "$top" switch <NN-branch>`. The marker is what the restack in step 7 rebases from.
 4. **Make the change as new commits on the branch, not amended into the squash commit.** The PR is
    pushed and under review: reviewers read new commits, and amending forces a push the user did
-   not choose. Commit tests and code together.
+   not choose. Commit tests and code together. A comment the fix adds is moved per *Comments* in
+   `../../refactor/references/standard.md`; a kept one's `comment kept` line goes in the fix
+   commit's message and its `Review changes` line.
 5. **Re-check the net, unconditionally**, over the PR's whole diff,
    `git -C "$top" diff <previous-pr-branch>...HEAD`, per SKILL.md's *Laying the net*. Not just
    the files the fix touched: a dependency added inside a unit that was already touched is the case
