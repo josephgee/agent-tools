@@ -294,13 +294,12 @@ at step 4's check. The round count carries over; a resume never resets the cap.
    `structural-if-fixed` or `local`, and `extends` where it applies.
 2. **Triage every finding** into one of three: **fix**, **dismiss** with a one-line reason, or
    **backlog** it. The blind reviewer cannot see the plan and will rank two kinds of finding
-   highly; both are backlog entries however cheap. A finding that asks for a test listed under
-   `TIDY`'s `proven, not kept` is dismissed, citing that line. A comment finding is fixed —
-   dismissed only for a non-comment under the standard (directive, doctest, published API doc), as
-   `comment kept: file:line — why`. One asks to tighten an earlier slice's or the
+   highly; both are backlog entries however cheap. One asks to tighten an earlier slice's or the
    steel thread's test to assert exactly the current output — that test pins the seam, not the
-   content. The other asks for behavior this slice does not have,
-   such as a missing error path. An `extends` finding that holds is a fix covering the existing
+   content. The other asks for behavior this slice does not have, such as a missing error path.
+   A finding that asks for a test listed under `TIDY`'s `proven, not kept` is dismissed, citing
+   that line. A comment finding is fixed — dismissed only for a non-comment under the standard
+   (directive, doctest, published API doc). An `extends` finding that holds is a fix covering the existing
    instances it names, unless it would add behavior or tighten an assertion: then the rule above. A finding that calls an untested guard dead is fixed by pinning
    the guard, never by deleting it. In `yolo`, dismiss a finding that asks for unit tests, citing the
    mode — unless it names logic the slice owns (a branch, a transformation): that is a `departure`,
