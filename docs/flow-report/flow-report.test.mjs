@@ -47,12 +47,23 @@ function readData(dir) {
   return JSON.parse(JSON.stringify(context.window.REPORT_DATA));
 }
 const minutes = phase => Math.floor(phase.ms / 60000);
+const elapsedMinutes = phase => Math.floor((Date.parse(phase.end) - Date.parse(phase.start)) / 60000);
 const FLOW_HANDLER = { type: 'command', command: fs.realpathSync(HOOK), timeout: 5 };
 function assertFlowHookAdded(settings) {
   assert.deepEqual(settings.hooks.Stop, [{ hooks: [FLOW_HANDLER] }]);
   assert.deepEqual(settings.hooks.PostToolUseFailure, [{ matcher: 'Bash', hooks: [FLOW_HANDLER] }]);
 }
 
+function openPage(data) {
+  const elements = {};
+  const context = vm.createContext({ document: { title: '', querySelector: selector => elements[selector] ??= {} } });
+  context.window = { REPORT_DATA: data };
+  const html = fs.readFileSync(path.join(TOOL, 'flow-report.html'), 'utf8');
+  assert.match(html, /<script src="data\.js"><\/script>/, 'the page loads its data beside it');
+  for (const [, script] of html.matchAll(/<script>(.*?)<\/script>/gs)) vm.runInContext(script, context);
+  const shown = elements['#app'].innerHTML;
+  return { html: shown, text: shown.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' '), title: context.document.title };
+}
 
 const PR_LINK = ['01 slice-link', '02 link-refresh', '03 no-pr-label', '04 unreachable-message', '05 closed-mark', '06 scroll-to-card', '07 not-started-status'];
 
@@ -71,13 +82,28 @@ describe('the report', () => {
     assert.deepEqual(data.prs.map(pr => `${pr.nn} ${pr.slug}`), PR_LINK);
     assert.deepEqual(data.prs.map(pr => pr.branch), PR_LINK.map(nn => `flow-view-pr-link/${nn.replace(' ', '-')}`));
     const design = data.prs[0].phases.find(p => p.phase === 'DESIGN');
-    assert.deepEqual([design.start.slice(0, 16), design.end.slice(0, 16), minutes(design)], ['2026-12-14T16:38', '2026-12-14T17:06', 28],
+    assert.deepEqual([design.start.slice(0, 16), design.end.slice(0, 16), elapsedMinutes(design)], ['2026-12-14T16:38', '2026-12-14T17:06', 28],
       'DESIGN runs from the acceptance commit to the design commit');
     const ALL = ['ACCEPT', 'DESIGN', 'MAKE ROOM', 'RED', 'GREEN', 'TIDY', 'REVIEW', 'HAND BACK'];
     assert.deepEqual(data.prs.map(pr => pr.phases.map(p => p.phase)), [ALL, ALL, ALL, ALL, ALL, ALL, ALL]);
-    assert.deepEqual(data.prs.map(pr => pr.phases.map(minutes)), [
+    assert.deepEqual(data.prs.map(pr => pr.phases.map(elapsedMinutes)), [
       [21, 28, 5, 4, 3, 2, 17, 4], [17, 31, 3, 1, 6, 10, 169, 3], [0, 20, 4, 3, 16, 3, 41, 9], [0, 15, 0, 4, 3, 18, 21, 13],
       [0, 9, 0, 2, 3, 2, 25, 3], [0, 7, 8, 0, 2, 3, 10, 3], [0, 10, 1, 1, 2, 3, 12, 3]]);
+  });
+
+  test('on the real feature, phase times drop by the waits on you and only by them', t => {
+    const { out } = reportOnFixture(t);
+    const data = readData(out);
+    for (const pr of data.prs)
+      for (const p of pr.phases) {
+        assert.equal(p.ms + p.waitedMs, Date.parse(p.end) - Date.parse(p.start), `${pr.nn} ${p.phase}: running time plus waits is its elapsed time`);
+        assert.ok(p.waitedMs >= 0, `${pr.nn} ${p.phase} waited ${p.waitedMs}`);
+      }
+    const waited = data.prs.flatMap(pr => pr.phases.filter(p => p.waitedMs > 0).map(p => `${pr.nn} ${p.phase}`));
+    assert.deepEqual(waited, ['01 ACCEPT', '01 DESIGN', '02 DESIGN', '03 DESIGN']);
+    const design = data.prs[0].phases.find(p => p.phase === 'DESIGN');
+    const gateWait = Date.parse('2026-12-14T17:06:51.904Z') - Date.parse('2026-12-14T17:05:51.575Z');
+    assert.equal(design.waitedMs, gateWait, 'PR 01 DESIGN waited only for your answer at the design gate');
   });
 
   test('--out writes the page and its data there, prints its file:// URL, and opens nothing', t => {
@@ -88,49 +114,102 @@ describe('the report', () => {
     assert.deepEqual(cmux.calls(), []);
   });
 
-  const started = (hhmm, branch) => ({ v: 1, t: `2026-12-14T${hhmm}:00.000Z`, event: 'UserPromptSubmit', session: 's', branch });
-  const committed = (hhmm, branch, subject, sha = `${branch}@${hhmm}`) => ({ v: 1, t: `2026-12-14T${hhmm}:00.000Z`, event: 'PostToolUse', session: 's', branch,
+  const onDay = (day, time) => `2026-12-${day}T${time}:00.000Z`;
+  const nextDay = time => onDay(15, time);
+  const at = when => when.endsWith('Z') ? when : onDay(14, when);
+  const prompted = (when, branch, session = 's') => ({ v: 1, t: at(when), event: 'UserPromptSubmit', session, branch });
+  const stopped = (when, branch, session = 's') => ({ v: 1, t: at(when), event: 'Stop', session, branch });
+  const subagent = (from, to, branch, agent_id = 'a1', session = 's') => [
+    ...from ? [{ v: 1, t: at(from), event: 'SubagentStart', session, agent_id, agent_type: 'general-purpose', branch }] : [],
+    ...to ? [{ v: 1, t: at(to), event: 'SubagentStop', session, agent_id, agent_type: 'general-purpose', branch }] : []];
+  const committed = (when, branch, subject, sha = `${branch}@${when}`) => ({ v: 1, t: at(when), event: 'PostToolUse', session: 's', branch,
     tool: 'Bash', command: 'git commit -qam x', commits: [{ sha, subject: `slice-tdd: ${subject}` }] });
 
-  function phasesFor(t, events, feature = 'feat') {
+  function reportFor(t, events, feature = 'feat') {
     const root = scratch(t), log = path.join(root, 'events.jsonl'), out = path.join(root, 'out');
     fs.writeFileSync(log, events.map(e => JSON.stringify(e)).join('\n') + '\n');
     const r = run(REPORT, [feature, '--log', log, '--out', out], { cwd: root, more: { GIT_CEILING_DIRECTORIES: root } });
     assert.equal(r.status, 0, r.stderr);
-    return readData(out).prs.map(pr => ({ pr: `${pr.nn} ${pr.slug}`, phases: pr.phases.map(p => [p.phase, minutes(p)]) }));
+    return readData(out);
   }
+  const phasesFor = (t, events, feature) =>
+    reportFor(t, events, feature).prs.map(pr => ({ pr: `${pr.nn} ${pr.slug}`, phases: pr.phases.map(p => [p.phase, minutes(p)]) }));
+
+  const OVERNIGHT = [prompted('17:30', 'feat/01-a'), stopped('18:00', 'feat/01-a'), prompted(nextDay('09:00'), 'feat/01-a'),
+    committed(nextDay('09:05'), 'feat/01-a', 'design for a'), committed(nextDay('09:30'), 'feat/01-a', 'tidy for a')];
+
+  test('a phase that waited overnight on you shows its running time, and the wait beside it', t => {
+    const data = reportFor(t, OVERNIGHT);
+    const design = data.prs[0].phases.find(p => p.phase === 'DESIGN'), tidy = data.prs[0].phases.find(p => p.phase === 'TIDY');
+    assert.deepEqual([design.ms, design.waitedMs, tidy.ms, tidy.waitedMs], [35 * 60000, 900 * 60000, 25 * 60000, 0]);
+    assert.match(openPage(data).text, /DESIGN 35m .* · 900m waiting on you TIDY 25m /);
+  });
+
+  test('waits on you are taken out of the phase they fall in', async t => {
+    const A = 'feat/01-a';
+    const rows = [
+      ['a wait while a subagent is still working is taken out only after it stops', [
+        prompted('10:00', A), ...subagent('10:05', '10:20', A), stopped('10:06', A), prompted('10:30', A), committed('10:40', A, 'design for a')],
+        [['DESIGN', 30]]],
+      ['the wait starts at the last Stop before the prompt', [
+        prompted('10:00', A), ...subagent('10:04', '10:20', A), stopped('10:05', A), stopped('10:25', A), prompted('10:30', A), committed('10:40', A, 'design for a')],
+        [['DESIGN', 35]]],
+      ['a second prompt with no Stop between adds nothing', [
+        prompted('10:00', A), stopped('10:05', A), prompted('10:10', A), prompted('10:15', A), committed('10:20', A, 'design for a')],
+        [['DESIGN', 15]]],
+      ['a SubagentStop with no SubagentStart is passed over', [
+        prompted('10:00', A), stopped('10:05', A), ...subagent(null, '10:10', A, 'lost'), prompted('10:30', A), committed('10:40', A, 'design for a')],
+        [['DESIGN', 15]]],
+      ['a wait in a session with no event on the branch takes nothing', [
+        prompted('10:00', A), stopped('10:01', A), stopped('10:05', 'main', 'o'), prompted('10:15', 'main', 'o'), committed('10:20', A, 'design for a')],
+        [['DESIGN', 20]]],
+      ['another session\'s turn on the branch, up to its last Stop, is not a wait', [
+        prompted('09:50', A), stopped('10:00', A), prompted('10:10', A, 'b'), stopped('10:20', A, 'b'), stopped('10:40', A, 'b'),
+        prompted('10:50', A), committed('11:00', A, 'design for a')],
+        [['DESIGN', 50]]],
+      ['another session\'s turn that never stops keeps the wait running', [
+        prompted('09:50', A), stopped('10:00', A), prompted('10:10', A, 'b'), prompted('10:50', A), committed('11:00', A, 'design for a')],
+        [['DESIGN', 60]]],
+      ['two sessions waiting at once are taken out once', [
+        prompted('09:50', A), prompted('09:55', A, 'b'), stopped('10:00', A), stopped('10:00', A, 'b'), prompted('10:30', A), prompted('10:30', A, 'b'),
+        committed('10:40', A, 'design for a')],
+        [['DESIGN', 20]]],
+    ];
+    for (const [what, events, phases] of rows)
+      await t.test(what, t => assert.deepEqual(phasesFor(t, events), [{ pr: '01 a', phases }]));
+  });
 
   test('phases come from the commits the hook recorded, each timed from the end of the phase before it', async t => {
     const A = 'feat/01-a';
     const rows = [
       ['each phase ends at its last commit; the first starts at the branch\'s first event, whoever sent it', [
-        { ...started('09:55', A), agent_id: 'sub', agent_type: 'general-purpose' }, committed('10:05', A, 'acceptance tests for a'), committed('10:20', A, 'design for a'),
+        { ...prompted('09:55', A), agent_id: 'sub', agent_type: 'general-purpose' }, committed('10:05', A, 'acceptance tests for a'), committed('10:20', A, 'design for a'),
         committed('10:30', A, 'red for a'), committed('10:40', A, 'green 3 for a'), committed('10:50', A, 'green complete for a'), committed('11:00', A, 'tidy for a'),
         committed('11:10', A, 'start review of a'), committed('11:25', A, 'review done for a'), committed('11:30', A, 'ship a')],
         [['ACCEPT', 10], ['DESIGN', 15], ['RED', 10], ['GREEN', 20], ['TIDY', 10], ['REVIEW', 25], ['HAND BACK', 5]]],
       ['a sha recorded again later counts only where it was first recorded', [
-        started('10:00', A), committed('10:05', A, 'acceptance tests for a', 'x1'), committed('10:20', A, 'design for a', 'x2'),
+        prompted('10:00', A), committed('10:05', A, 'acceptance tests for a', 'x1'), committed('10:20', A, 'design for a', 'x2'),
         committed('10:45', A, 'design for a', 'x2'), committed('10:50', A, 'red for a', 'x3')],
         [['ACCEPT', 5], ['DESIGN', 15], ['RED', 30]]],
       ['a commit first recorded on another branch, such as the one the PR was cut from, is not the PR\'s', [
-        committed('09:50', 'main', 'pin x before y', 'm1'), started('10:00', A), committed('10:01', A, 'pin x before y', 'm1'),
+        committed('09:50', 'main', 'pin x before y', 'm1'), prompted('10:00', A), committed('10:01', A, 'pin x before y', 'm1'),
         committed('10:05', A, 'acceptance tests for a'), committed('10:20', A, 'design for a')],
         [['ACCEPT', 5], ['DESIGN', 15]]],
       ['each commit one command made counts', [
-        started('10:00', A), committed('10:05', A, 'acceptance tests for a'),
+        prompted('10:00', A), committed('10:05', A, 'acceptance tests for a'),
         { ...committed('10:20', A, 'x'), commits: [{ sha: 'd1', subject: 'slice-tdd: design for a' }, { sha: 'r1', subject: 'slice-tdd: red for a' }, { sha: 'u1', subject: 'slice-tdd: update x for a' }] },
         committed('10:30', A, 'green complete for a')],
         [['ACCEPT', 5], ['DESIGN', 15], ['RED', 0], ['GREEN', 10]]],
       ['lines appended out of time order count in time order', [
-        committed('10:20', A, 'design for a'), started('10:00', A), committed('10:05', A, 'acceptance tests for a')],
+        committed('10:20', A, 'design for a'), prompted('10:00', A), committed('10:05', A, 'acceptance tests for a')],
         [['ACCEPT', 5], ['DESIGN', 15]]],
       ['a commit for a phase already passed changes nothing', [
-        started('10:00', A), committed('10:05', A, 'acceptance tests for a'), committed('10:20', A, 'design for a'), committed('10:30', A, 'red for a'),
+        prompted('10:00', A), committed('10:05', A, 'acceptance tests for a'), committed('10:20', A, 'design for a'), committed('10:30', A, 'red for a'),
         committed('10:40', A, 'amend — the test was wrong'), committed('10:50', A, 'tidy for a'), committed('10:55', A, 'red for a'),
         committed('11:00', A, 'review fix — a name'), committed('11:10', A, 'make room for a'), committed('11:20', A, 'hand back a')],
         [['ACCEPT', 5], ['DESIGN', 15], ['RED', 10], ['GREEN', 10], ['TIDY', 10], ['REVIEW', 10], ['HAND BACK', 20]]],
       ['commits that set no phase, and commits that are not slice-tdd\'s, are passed over', [
-        started('10:00', A), committed('10:05', A, 'acceptance tests for a'), committed('10:10', A, 'R7 laid for a'), committed('10:20', A, 'design for a'),
+        prompted('10:00', A), committed('10:05', A, 'acceptance tests for a'), committed('10:10', A, 'R7 laid for a'), committed('10:20', A, 'design for a'),
         committed('10:25', A, 'update the old test for a'), committed('10:30', A, 'pin x'), committed('10:35', A, 'blocked — too big'),
         { ...committed('10:40', A, 'x'), commits: [{ sha: 'plain', subject: 'Add a thing' }] }, committed('10:50', A, 'implement a')],
         [['ACCEPT', 5], ['DESIGN', 15], ['IMPLEMENT', 30]]],
@@ -150,7 +229,7 @@ describe('the report', () => {
     ];
     const events = SUBJECTS.flatMap(([subject], i) => {
       const branch = `feat/${String(i + 1).padStart(2, '0')}-s${i + 1}`;
-      return [started('10:00', branch), committed('10:07', branch, subject)];
+      return [prompted('10:00', branch), committed('10:07', branch, subject)];
     });
     assert.deepEqual(phasesFor(t, events),
       SUBJECTS.map(([, phase], i) => ({ pr: `${String(i + 1).padStart(2, '0')} s${i + 1}`, phases: [[phase, 7]] })));
@@ -163,21 +242,21 @@ describe('the report', () => {
     const templates = [...new Set(files.flatMap(f => [...fs.readFileSync(f, 'utf8').matchAll(/slice-tdd: ([^`"]+)["`]/g)].map(([, s]) => s.replace(/\s+/g, ' '))))];
     assert.deepEqual(PASSED_OVER.filter(s => !templates.includes(s)), [], 'each passed-over subject is still one the skill writes');
     const branchOf = i => `feat/${String(i + 1).padStart(2, '0')}-s${i + 1}`;
-    const events = templates.flatMap((s, i) => [started('10:00', branchOf(i)), committed('10:07', branchOf(i), s.replace(/<[^>]+>/g, 'x'))]);
+    const events = templates.flatMap((s, i) => [prompted('10:00', branchOf(i)), committed('10:07', branchOf(i), s.replace(/<[^>]+>/g, 'x'))]);
     const phased = phasesFor(t, events).map(({ phases }, i) => [templates[i], phases.length > 0]);
     assert.deepEqual(phased, templates.map(s => [s, !PASSED_OVER.includes(s)]));
   });
 
   test("a feature's PRs are its own branches, NN-slug under the feature's name, in NN order", t => {
     const events = [
-      started('09:00', 'feat/02-b'), committed('09:10', 'feat/02-b', 'acceptance tests for b'),
-      started('10:00', 'feat/01-a'), committed('10:20', 'feat/01-a', 'acceptance tests for a'),
-      started('10:00', 'feature/01-x'), committed('10:05', 'feature/01-x', 'acceptance tests for x'),
-      started('10:00', 'other/feat/01-y'), committed('10:05', 'other/feat/01-y', 'acceptance tests for y'),
-      started('10:00', 'feat/main'), committed('10:05', 'feat/main', 'acceptance tests for z'), started('10:00', 'main'), committed('10:05', 'main', 'acceptance tests for m'),
+      prompted('09:00', 'feat/02-b'), committed('09:10', 'feat/02-b', 'acceptance tests for b'),
+      prompted('10:00', 'feat/01-a'), committed('10:20', 'feat/01-a', 'acceptance tests for a'),
+      prompted('10:00', 'feature/01-x'), committed('10:05', 'feature/01-x', 'acceptance tests for x'),
+      prompted('10:00', 'other/feat/01-y'), committed('10:05', 'other/feat/01-y', 'acceptance tests for y'),
+      prompted('10:00', 'feat/main'), committed('10:05', 'feat/main', 'acceptance tests for z'), prompted('10:00', 'main'), committed('10:05', 'main', 'acceptance tests for m'),
     ];
     assert.deepEqual(phasesFor(t, events), [{ pr: '01 a', phases: [['ACCEPT', 20]] }, { pr: '02 b', phases: [['ACCEPT', 10]] }]);
-    const dotted = [started('10:00', 'fxat/01-q'), committed('10:05', 'fxat/01-q', 'acceptance tests for q'), started('10:00', 'f.at/01-r'), committed('10:06', 'f.at/01-r', 'acceptance tests for r')];
+    const dotted = [prompted('10:00', 'fxat/01-q'), committed('10:05', 'fxat/01-q', 'acceptance tests for q'), prompted('10:00', 'f.at/01-r'), committed('10:06', 'f.at/01-r', 'acceptance tests for r')];
     assert.deepEqual(phasesFor(t, dotted, 'f.at'), [{ pr: '01 r', phases: [['ACCEPT', 6]] }], 'a dot in a feature name is a dot');
   });
 
@@ -230,16 +309,6 @@ describe('the report', () => {
 });
 
 describe('the page', () => {
-  function openPage(data) {
-    const elements = {};
-    const context = vm.createContext({ document: { title: '', querySelector: selector => elements[selector] ??= {} } });
-    context.window = { REPORT_DATA: data };
-    const html = fs.readFileSync(path.join(TOOL, 'flow-report.html'), 'utf8');
-    assert.match(html, /<script src="data\.js"><\/script>/, 'the page loads its data beside it');
-    for (const [, script] of html.matchAll(/<script>(.*?)<\/script>/gs)) vm.runInContext(script, context);
-    const shown = elements['#app'].innerHTML;
-    return { html: shown, text: shown.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' '), title: context.document.title };
-  }
   const local = (hh, mm) => new Date(2026, 11, 14, hh, mm).toISOString();
 
   test("the page shows the feature, its PRs in order, and each PR's phases with their minutes", () => {
@@ -254,6 +323,16 @@ describe('the page', () => {
     assert.match(page.html, /<h1>feat<\/h1>/);
     assert.deepEqual([...page.text.matchAll(/PR (\d+) · (\w+)/g)].map(([, nn, slug]) => `${nn} ${slug}`), ['01 a', '02 b']);
     assert.match(page.text, /ACCEPT 25m Dec 14 09:05 → Dec 14 09:30 DESIGN 28m Dec 14 09:30 → Dec 14 09:58 .*HAND BACK 0m/);
+  });
+
+  test("a phase's time is its running time, with the time it waited on you beside its range", () => {
+    const page = openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [
+      { nn: '01', slug: 'a', branch: 'feat/01-a', start: local(9, 5), phases: [
+        { phase: 'ACCEPT', start: local(9, 5), end: local(9, 30), ms: 25 * 60000, waitedMs: 0 },
+        { phase: 'DESIGN', start: local(9, 30), end: local(9, 58), ms: 12 * 60000 + 1, waitedMs: 15 * 60000 + 59999 },
+        { phase: 'TIDY', start: local(9, 58), end: local(10, 0), ms: 2 * 60000 }] }] });
+    assert.match(page.text, /phase times, each from the end of the phase before it, less time waiting on you · written/);
+    assert.match(page.text, /ACCEPT 25m Dec 14 09:05 → Dec 14 09:30 DESIGN 12m Dec 14 09:30 → Dec 14 09:58 · 15m waiting on you TIDY 2m Dec 14 09:58 → Dec 14 10:00 ?$/);
   });
 });
 

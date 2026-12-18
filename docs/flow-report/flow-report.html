@@ -31,11 +31,11 @@ const local = iso => { const d = new Date(iso); return `${d.toDateString().slice
 const data = window.REPORT_DATA;
 document.title = data.feature;
 document.querySelector('#app').innerHTML =
-  `<h1>${esc(data.feature)}</h1><p class="meta">slice-tdd phase times, each from the end of the phase before it · written ${esc(local(data.generated))}</p>` +
+  `<h1>${esc(data.feature)}</h1><p class="meta">slice-tdd phase times, each from the end of the phase before it, less time waiting on you · written ${esc(local(data.generated))}</p>` +
   data.prs.map(pr => `<section class="pr"><h2>PR ${esc(pr.nn)} · ${esc(pr.slug)}</h2>
     <p class="meta">${esc(pr.branch)} · first event ${esc(local(pr.start))}</p>
     <table>${pr.phases.map(p => `<tr><td>${esc(p.phase)}</td><td class="time">${minutes(p.ms)}</td>
-      <td class="meta">${esc(local(p.start))} → ${esc(local(p.end))}</td></tr>`).join('')}</table></section>`).join('');
+      <td class="meta">${esc(local(p.start))} → ${esc(local(p.end))}${p.waitedMs > 0 ? ` · ${minutes(p.waitedMs)} waiting on you` : ''}</td></tr>`).join('')}</table></section>`).join('');
 </script>
 </body>
 </html>
