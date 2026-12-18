@@ -13,6 +13,12 @@
 # It never clobbers: an existing real directory, or a symlink pointing somewhere
 # else, is reported and skipped. Re-running is safe (idempotent).
 #
+# The flow hook (docs/flow-report/flow-hook) is part of what this repo provides: it logs
+# each Claude Code session so docs/flow-report can show where a feature's time went. A
+# full install (no skill names) installs it into ~/.claude/settings.json, merging and
+# never clobbering; naming skills installs it only with --flow-hook. It needs node, and
+# is skipped with a note when node isn't on PATH. --flow-hook alone installs just the hook.
+#
 # --personal-md is a separate concern: it wires up personal/working-with-joe.md, a
 # personal (not repo-specific) set of instructions meant to apply wherever
 # Claude Code runs, not just in this repo. Rather than symlinking over the
@@ -27,12 +33,13 @@
 # link-everything default (and --list) but still links when named explicitly.
 #
 # Usage:
-#   ./install-claude.sh                        # link all non-legacy skills
+#   ./install-claude.sh                        # link all non-legacy skills, install the flow hook
 #   ./install-claude.sh slice-tdd design-review  # link those (+ their soft-deps)
 #   ./install-claude.sh --list                 # list available skills, then exit
 #   ./install-claude.sh --dry-run slice-tdd    # show what would happen, change nothing
 #   ./install-claude.sh --no-deps design-review   # link only what's named, skip soft-deps
 #   ./install-claude.sh --target DIR ...       # link into DIR instead of ~/.claude/skills
+#   ./install-claude.sh --flow-hook slice-tdd  # link those, and install the flow hook
 #   ./install-claude.sh --personal-md          # import personal/working-with-joe.md into
 #                                               # the global CLAUDE.md, nothing else
 #
@@ -46,11 +53,13 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 skills_dir="$repo_root/skills"
 personal_md="$repo_root/personal/working-with-joe.md"
+flow_hook="$repo_root/docs/flow-report/flow-hook"
 target="${CLAUDE_SKILLS_DIR:-$HOME/.claude/skills}"
 global_md="${CLAUDE_GLOBAL_MD:-$HOME/.claude/CLAUDE.md}"
 dry_run=0
 with_deps=1
 personal_md_requested=0
+install_hook=0
 requested=()
 
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -107,6 +116,29 @@ link_personal_md() {
   printf '  linked working-with-joe.md -> %s\n' "$global_md"
 }
 
+install_flow_hook() {
+  if [ "$dry_run" -eq 1 ]; then
+    printf '  would install the flow hook (%s install)\n' "$flow_hook"
+    return 0
+  fi
+  if ! command -v node >/dev/null 2>&1; then
+    printf '  skip  flow hook — node not found on PATH\n'
+    return 0
+  fi
+  printf '  '
+  "$flow_hook" install 2>&1 || printf '  skip  flow hook — not installed (above); fix it, then run --flow-hook\n'
+}
+
+only_extras_requested() {
+  [ "${#requested[@]}" -eq 0 ] && { [ "$personal_md_requested" -eq 1 ] || [ "$install_hook" -eq 1 ]; }
+}
+
+# Each requested extra, after the given separator.
+run_extras() {
+  if [ "$install_hook" -eq 1 ]; then printf '%s' "$1"; install_flow_hook; fi
+  if [ "$personal_md_requested" -eq 1 ]; then printf '%s' "$1"; link_personal_md; fi
+}
+
 # --- parse args ---
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -115,6 +147,7 @@ while [ $# -gt 0 ]; do
     --dry-run)    dry_run=1 ;;
     --no-deps)    with_deps=0 ;;
     --personal-md) personal_md_requested=1 ;;
+    --flow-hook)  install_hook=1 ;;
     --target)     shift; [ $# -gt 0 ] || die "--target needs a directory"; target="$1" ;;
     --target=*)   target="${1#--target=}" ;;
     -*)           die "unknown option: $1" ;;
@@ -125,8 +158,8 @@ done
 
 # --personal-md alone (no skill names) is a standalone action: wire up the
 # CLAUDE.md import and stop, without falling into "no names -> install everything".
-if [ "$personal_md_requested" -eq 1 ] && [ "${#requested[@]}" -eq 0 ]; then
-  link_personal_md
+if only_extras_requested; then
+  run_extras ''
   exit 0
 fi
 
@@ -134,6 +167,7 @@ fi
 
 # No skills named → all of them.
 if [ "${#requested[@]}" -eq 0 ]; then
+  install_hook=1
   while IFS= read -r s; do requested+=("$s"); done < <(list_skills)
 fi
 [ "${#requested[@]}" -gt 0 ] || die "no skills found under $skills_dir"
@@ -200,9 +234,6 @@ printf '\n%s into %s\n' \
 printf 'linked: %d   already: %d   skipped(conflict): %d\n' "$linked" "$already" "$conflict"
 [ "$conflict" -gt 0 ] && printf 'Resolve conflicts by hand — nothing existing was overwritten.\n'
 
-if [ "$personal_md_requested" -eq 1 ]; then
-  printf '\n'
-  link_personal_md
-fi
+run_extras $'\n'
 
 exit 0

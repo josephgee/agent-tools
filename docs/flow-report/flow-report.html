@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flow Report</title>
+<style>
+:root{--bg:#f7f6f3;--panel:#fff;--ink:#1d1d1b;--muted:#6b6a66;--line:#e3e1db}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--panel:#1f1f1d;--ink:#ecebe7;--muted:#9a9893;--line:#34332f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
+main{max-width:900px;margin:0 auto;padding:16px}
+h1{font-size:19px;margin:0 0 4px}
+h2{font-size:15px;margin:0 0 8px}
+.meta{color:var(--muted);font-size:12px}
+.pr{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:14px 0}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+td.time{text-align:right;font-variant-numeric:tabular-nums;width:6em}
+</style>
+</head>
+<body>
+<main id="app"><p class="meta">No data.js beside this page: run ./flow-report to write one.</p></main>
+<script src="data.js"></script>
+<script>
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const minutes = ms => `${Math.floor(ms / 60000)}m`;
+const pad = n => String(n).padStart(2, '0');
+const local = iso => { const d = new Date(iso); return `${d.toDateString().slice(4, 10)} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+
+const data = window.REPORT_DATA;
+document.title = data.feature;
+document.querySelector('#app').innerHTML =
+  `<h1>${esc(data.feature)}</h1><p class="meta">slice-tdd phase times, each from the end of the phase before it · written ${esc(local(data.generated))}</p>` +
+  data.prs.map(pr => `<section class="pr"><h2>PR ${esc(pr.nn)} · ${esc(pr.slug)}</h2>
+    <p class="meta">${esc(pr.branch)} · first event ${esc(local(pr.start))}</p>
+    <table>${pr.phases.map(p => `<tr><td>${esc(p.phase)}</td><td class="time">${minutes(p.ms)}</td>
+      <td class="meta">${esc(local(p.start))} → ${esc(local(p.end))}</td></tr>`).join('')}</table></section>`).join('');
+</script>
+</body>
+</html>
