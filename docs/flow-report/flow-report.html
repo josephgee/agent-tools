@@ -19,6 +19,7 @@ td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
 td.time,td.commits{text-align:right;font-variant-numeric:tabular-nums}
 td.time{width:6em}
 td.commits{width:7em}
+tr.phase td:first-child{padding-left:24px}
 </style>
 </head>
 <body>
@@ -31,14 +32,21 @@ const commitCount = n => `${n} commit${n === 1 ? '' : 's'}`;
 const pad = n => String(n).padStart(2, '0');
 const local = iso => { const d = new Date(iso); return `${d.toDateString().slice(4, 10)} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
+const STEPS = ['build', 'boundary', 'review fixes', 'publish'];
+const roundCount = n => `${n} round${n === 1 ? '' : 's'}`;
+const range = s => `${esc(local(s.start))} → ${esc(local(s.end))}${s.waitedMs > 0 ? ` · ${minutes(s.waitedMs)} waiting on you` : ''}`;
+const row = (name, time, count, meta, kind) => `<tr class="${kind}"><td>${esc(name)}</td><td class="time">${time}</td><td class="commits">${count}</td><td class="meta">${meta}</td></tr>`;
+const phaseRow = p => row(p.phase, minutes(p.ms), commitCount(p.commits), range(p), 'phase');
+const stepRow = (name, s) => s ? row(name, minutes(s.ms), s.rounds ? roundCount(s.rounds) : '', range(s), 'step') : row(name, '—', '', '', 'step');
+const stepRows = pr => STEPS.map(name => stepRow(name, pr.steps?.find(s => s.step === name)) + (name === 'build' ? pr.phases.map(phaseRow).join('') : '')).join('');
+
 const data = window.REPORT_DATA;
 document.title = data.feature;
 document.querySelector('#app').innerHTML =
-  `<h1>${esc(data.feature)}</h1><p class="meta">slice-tdd phase times and commit counts, each from the end of the phase before it, less time waiting on you · written ${esc(local(data.generated))}</p>` +
-  data.prs.map(pr => `<section class="pr"><h2>PR ${esc(pr.nn)} · ${esc(pr.slug)}</h2>
+  `<h1>${esc(data.feature)}</h1><p class="meta">each PR's slice-loop steps, slice-tdd's phases inside build: running time less time waiting on you, and each phase's commit count · written ${esc(local(data.generated))}</p>` +
+  data.prs.map(pr => `<section class="pr"><h2>PR ${esc(pr.nn)} · ${pr.byHand ? 'by hand · ' : ''}${esc(pr.slug)}</h2>
     <p class="meta">${esc(pr.branch)} · first event ${esc(local(pr.start))}</p>
-    <table>${pr.phases.map(p => `<tr><td>${esc(p.phase)}</td><td class="time">${minutes(p.ms)}</td><td class="commits">${commitCount(p.commits)}</td>
-      <td class="meta">${esc(local(p.start))} → ${esc(local(p.end))}${p.waitedMs > 0 ? ` · ${minutes(p.waitedMs)} waiting on you` : ''}</td></tr>`).join('')}</table></section>`).join('');
+    ${pr.byHand ? '' : `<table>${stepRows(pr)}</table>`}</section>`).join('');
 </script>
 </body>
 </html>

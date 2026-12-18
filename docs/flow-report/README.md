@@ -1,6 +1,6 @@
 # flow-report
 
-How long each slice-tdd phase took on a finished feature, and how many commits it made, from a log Claude Code's hooks keep.
+How long each slice-loop step and slice-tdd phase took on a finished feature, and how many commits each phase made, from a log Claude Code's hooks keep.
 A tool you run, not part of any skill.
 
 ## Install the hook, once
@@ -19,8 +19,11 @@ From then on every Claude Code session working in a git repo, or in one of its w
 a line per event to `$(git rev-parse --git-common-dir)/flow-log/events.jsonl`: per repo, shared by
 its worktrees, kept when a worktree is removed, never tracked. Outside a repo it logs nothing. The
 hook prints nothing and always exits 0. A line holds the event, its time, the session and branch,
-a trimmed prompt or command, and for a Bash command mentioning `commit`, the sha and subject of
-each commit it made. Never tool output.
+a trimmed prompt or command's first line, and for a Bash command mentioning `commit`, the sha and
+subject of each commit it made — the oldest also the ref it was reset onto, if a `reset` sits right
+beneath them, and each the branch it was made on, if a branch cut followed in the same command. A
+Bash command also logs each `git push` or `gh pr create` it starts, on any line: up to 200
+characters of the segment that starts with it. Never tool output.
 
 ## Read a feature's report
 
@@ -42,6 +45,23 @@ sets no phase counts in the next phase to end, and one after the last phase coun
 session's last Stop to your next prompt, less any time a subagent or another session's turn on the
 branch was still working. The page notes that wait beside the phase's range.
 
+Each PR also lists slice-loop's steps, slice-tdd's phases inside the first, each with its running
+time, less waits on you:
+
+- **build** — the branch's first event to the last phase's end (with no slice-tdd phase, its last
+  commit before the squash);
+- **boundary** — build's end to the squash: the first commit reset onto a branch at or after it;
+- **review fixes** — each turn after the squash, before the approving one, that commits to the
+  branch is a round; the step runs from the first round's start to the last round's end, shown
+  with its rounds;
+- **publish** — the squash to the first `gh pr create` after it naming the branch (`--head`, or none
+  from the branch itself), else such a `git push`; its time and its waits leave out review fixes'.
+
+A step that never happened shows as `—`. A PR is **by hand** — no figures — when it used the
+navigator skill, or when it has no slice-tdd commit or skill call and its first commit came in the
+turn that squashed it. Logs written before the hook recorded resets and pushes read boundary, review
+fixes and publish as absent.
+
 A phase is named by its commit subjects, `slice-tdd: <what>`: `PHASE_END_SUBJECTS` in
 `flow-report` maps each phase to them, and is the one place to update when slice-tdd's subjects
 change. HAND BACK is slice-tdd's SHIP step.
@@ -50,5 +70,5 @@ change. HAND BACK is slice-tdd's SHIP step.
 
 `node --test docs/flow-report/flow-report.test.mjs` — runs the hook, the install and the report in
 throwaway repos and HOMEs. `fixtures/flow-view-pr-link.events.jsonl` is a real feature's log,
-trimmed to each PR's first event, its phase commits, and its sessions' Stops, prompts (without
-their text) and subagent starts and stops.
+trimmed to each PR's first event, its commits, pushes and PR openings, and its sessions' Stops,
+prompts (without their text) and subagent starts and stops.

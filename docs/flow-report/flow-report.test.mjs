@@ -31,6 +31,7 @@ function repo(dir, branch) {
   return dir;
 }
 const hook = (payload, more = {}) => spawnSync(HOOK, [], { input: JSON.stringify(payload), encoding: 'utf8', env: { ...env, ...more }, timeout: 60000 });
+const bashRan = (dir, command) => hook({ hook_event_name: 'PostToolUse', session_id: 's', cwd: dir, tool_name: 'Bash', tool_input: { command } });
 const run = (tool, args, { cwd, more = {} }) => spawnSync(tool, args, { cwd, encoding: 'utf8', env: { ...env, ...more }, timeout: 60000 });
 const logOf = dir => fs.readFileSync(path.join(dir, '.git/flow-log/events.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
 
@@ -304,6 +305,176 @@ describe('the report', () => {
     assert.deepEqual(phased, templates.map(s => [s, !PASSED_OVER.includes(s)]));
   });
 
+  const skillCalled = (when, branch, skill = 'slice-tdd') => ({ v: 1, t: at(when), event: 'PreToolUse', session: 's', branch, tool: 'Skill', skill });
+  const squashed = (when, branch, onto, more = {}) => ({ ...plainCommit(when, branch, 'X works.'), commits: [{ sha: `${branch}@${when}`, subject: 'X works.', reset: onto, ...more }] });
+  const published = (when, branch, acts = [`git push -u origin ${branch}`, `gh pr create --base main --head ${branch} --fill`]) =>
+    ({ v: 1, t: at(when), event: 'PostToolUse', session: 's', branch, tool: 'Bash', command: 'git add -A', acts });
+  const step = (name, start, end, ms, waitedMs, more = {}) => ({ step: name, start: at(start), end: at(end), ms, waitedMs, ...more });
+  const stepNames = pr => pr.steps?.map(s => s.step);
+  function assertStepsCover(pr) {
+    const lastEnd = Math.max(...pr.steps.map(s => Date.parse(s.end)));
+    assert.equal(pr.steps.reduce((sum, s) => sum + s.ms + s.waitedMs, 0), lastEnd - Date.parse(pr.start), `PR ${pr.nn}: its steps add up to its first event → its last step's end`);
+  }
+
+  const DEMO_Y = 'demo/02-y';
+  const DEMO_BUILD = [prompted('10:00', DEMO), skillCalled('10:01', DEMO),
+    ...[['10:10', 'acceptance tests for x'], ['10:20', 'design for x'], ['10:30', 'red for x'], ['10:40', 'green complete for x'], ['10:45', 'tidy for x'],
+      ['10:55', 'review done for x'], ['11:00', 'hand back x']].map(([when, subject]) => committed(when, DEMO, subject)),
+    squashed('11:06', DEMO, 'main'), stopped('11:07', DEMO)];
+  const DEMO_BUILT = [step('build', '10:00', '11:00', 60 * 60000, 0), step('boundary', '11:00', '11:06', 6 * 60000, 0)];
+  const DEMO_PUBLISHED = [...DEMO_BUILD, prompted('11:20', DEMO), published('11:22', DEMO), stopped('11:23', DEMO)];
+  const DEMO_TWO_FIXES = [...DEMO_BUILD,
+    prompted('11:20', DEMO), plainCommit('11:35', DEMO, 'X works, fixed.'), stopped('11:40', DEMO),
+    prompted('12:00', DEMO), plainCommit('12:08', DEMO, 'X works, fixed again.'), stopped('12:11', DEMO),
+    prompted('12:30', DEMO), published('12:32', DEMO), stopped('12:33', DEMO)];
+
+  test("each PR shows its slice-loop steps in order, each with its running time", t => {
+    const data = reportFor(t, DEMO_PUBLISHED, 'demo');
+    assert.deepEqual(data.prs[0].steps, [
+      ...DEMO_BUILT, step('publish', '11:06', '11:22', 3 * 60000, 13 * 60000)]);
+    assert.match(openPage(data).text, /build 60m .*ACCEPT 10m .*HAND BACK 5m .*boundary 6m .*publish 3m /);
+  });
+
+  test("the user's slice review sending fixes back shows as review-fix rounds with their time", t => {
+    const data = reportFor(t, DEMO_TWO_FIXES, 'demo');
+    const pr = data.prs[0];
+    assert.deepEqual(pr.steps, [
+      ...DEMO_BUILT, step('review fixes', '11:20', '12:11', 31 * 60000, 20 * 60000, { rounds: 2 }), step('publish', '11:06', '12:32', 3 * 60000, 32 * 60000)]);
+    assertStepsCover(pr);
+    assert.match(openPage(data).text, /review fixes 31m 2 rounds /);
+  });
+
+  test("a wait on the user at the review stop is in no loop step's time", t => {
+    const data = reportFor(t, [prompted('17:00', DEMO), committed('17:50', DEMO, 'hand back x'), squashed('17:55', DEMO, 'main'), stopped('18:00', DEMO),
+      prompted(nextDay('09:00'), DEMO), published(nextDay('09:03'), DEMO), stopped(nextDay('09:04'), DEMO)], 'demo');
+    const pr = data.prs[0];
+    assert.deepEqual(pr.steps, [
+      step('build', '17:00', '17:50', 50 * 60000, 0), step('boundary', '17:50', '17:55', 5 * 60000, 0), step('publish', '17:55', nextDay('09:03'), 8 * 60000, 900 * 60000)]);
+    assertStepsCover(pr);
+  });
+
+  test('a step a PR never went through is absent, not zero', t => {
+    const data = reportFor(t, DEMO_PUBLISHED, 'demo');
+    assert.deepEqual(stepNames(data.prs[0]), ['build', 'boundary', 'publish']);
+    const { text } = openPage(data);
+    assert.match(text, /review fixes — /);
+    assert.doesNotMatch(text, /0 rounds/);
+  });
+
+  test('a PR the user built by hand shows "by hand" with no figures', t => {
+    const data = reportFor(t, [...DEMO_PUBLISHED, prompted('11:30', DEMO_Y), stopped('11:31', DEMO_Y), prompted('13:00', DEMO_Y),
+      { v: 1, t: at('13:01'), event: 'PostToolUse', session: 's', branch: DEMO_Y, tool: 'Bash', command: 'git status --short' },
+      squashed('13:02', DEMO_Y, DEMO), stopped('13:03', DEMO_Y), prompted('13:10', DEMO_Y), published('13:11', DEMO_Y)], 'demo');
+    const pr02 = data.prs[1];
+    assert.deepEqual([pr02.nn, pr02.byHand, pr02.steps, pr02.phases], ['02', true, [], []]);
+    assert.equal(data.prs[0].byHand, undefined, 'PR 01 is not by hand');
+    const { text } = openPage(data);
+    assert.match(text, /PR 02 · by hand · y /);
+    assert.doesNotMatch(text.split('PR 02')[1], /\d+m\b/, 'no minutes for PR 02');
+  });
+
+  test('on the real feature, each PR shows its loop steps in order, with times taken from the log', t => {
+    const { out } = reportOnFixture(t);
+    const data = readData(out);
+    const STEP_TIMES_COUNTED_FROM_FIXTURE = [
+      [[4782143, 502996], [310059, 0]], [[14336164, 255090], [291568, 0]], [[5527208, 356750], [324732, 0]], [[4635203, 0], [403594, 0]],
+      [[2871558, 0], [59523, 0]], [[2262338, 0], [48938, 0]], [[2137734, 0], [76623, 0]]];
+    assert.deepEqual(data.prs.map(stepNames), PR_LINK.map(() => ['build', 'boundary']), 'held until one combined PR, none publishes its own branch');
+    assert.deepEqual(data.prs.map(pr => pr.steps.map(s => [s.ms, s.waitedMs])), STEP_TIMES_COUNTED_FROM_FIXTURE);
+    const [build, boundary] = data.prs[0].steps;
+    assert.deepEqual([build.start, build.end, boundary.start, boundary.end],
+      ['2026-12-14T16:16:23.929Z', '2026-12-14T17:44:29.068Z', '2026-12-14T17:44:29.068Z', '2026-12-14T17:49:39.127Z']);
+    for (const pr of data.prs) assertStepsCover(pr);
+    assert.match(openPage(data).text.split('PR 02')[0], /build 79m .*boundary 5m /);
+  });
+
+  test('loop steps open and close on the events the hook marked', async t => {
+    const A = DEMO, ACT_AT = '11:22';
+    const rows = [
+      ['an amend in the turn that publishes is not a review-fix round', [
+        ...DEMO_BUILD, prompted('11:20', A), plainCommit('11:21', A, 'X works, amended.'), published(ACT_AT, A), stopped('11:23', A)],
+        [...DEMO_BUILT, step('publish', '11:06', ACT_AT, 3 * 60000, 13 * 60000)]],
+      ['a round resumed after a Stop with no prompt between is one round', [
+        ...DEMO_BUILD, prompted('11:20', A), plainCommit('11:30', A, 'fix one'), stopped('11:35', A), plainCommit('11:40', A, 'fix two'), stopped('11:45', A),
+        prompted('12:00', A), published('12:02', A), stopped('12:03', A)],
+        [...DEMO_BUILT, step('review fixes', '11:20', '11:45', 25 * 60000, 0, { rounds: 1 }), step('publish', '11:06', '12:02', 3 * 60000, 28 * 60000)]],
+      ['a held PR with rounds: review fixes runs from the squash to the end of its last round', [
+        ...DEMO_BUILD, prompted('11:20', A), plainCommit('11:30', A, 'fix'), stopped('11:35', A), prompted('11:50', A), stopped('11:51', A)],
+        [...DEMO_BUILT, step('review fixes', '11:06', '11:35', 16 * 60000, 13 * 60000, { rounds: 1 })]],
+      ['a reset onto HEAD~1 after hand back is not a squash', [
+        prompted('10:00', A), committed('10:10', A, 'hand back x'), squashed('10:20', A, 'HEAD~1'), stopped('10:30', A)],
+        [step('build', '10:00', '10:10', 10 * 60000, 0)]],
+      ['a reset onto a sha is not a squash', [
+        prompted('10:00', A), committed('10:10', A, 'hand back x'), squashed('10:20', A, '0123456789abcdef0123456789abcdef01234567')],
+        [step('build', '10:00', '10:10', 10 * 60000, 0)]],
+      ['a reset onto a branch before build ends is not a squash', [
+        prompted('10:00', A), squashed('10:05', A, 'main'), committed('10:10', A, 'hand back x')],
+        [step('build', '10:00', '10:10', 10 * 60000, 0)]],
+      ['a squash logged on the next PR\'s branch cut is its own PR\'s', [
+        prompted('10:00', A), committed('11:00', A, 'hand back x'), squashed('11:06', DEMO_Y, 'main', { branch: A })],
+        DEMO_BUILT],
+      ['an act naming another branch is not the PR\'s publish', [
+        ...DEMO_BUILD, prompted('11:20', A), published(ACT_AT, A, ['git push -u origin demo/all-slices', 'gh pr create --base main --head demo/all-slices --fill'])],
+        DEMO_BUILT],
+      ['an act before the squash is not the publish', [...DEMO_BUILD, published('10:58', A)],
+        DEMO_BUILT],
+      ['a bare push on the PR\'s branch publishes it', [...DEMO_BUILD, prompted('11:20', A), published(ACT_AT, A, ['git push'])],
+        [...DEMO_BUILT, step('publish', '11:06', ACT_AT, 3 * 60000, 13 * 60000)]],
+      ['gh pr create with no --head on the PR\'s branch publishes it', [...DEMO_BUILD, prompted('11:20', A), published(ACT_AT, A, ['gh pr create --fill'])],
+        [...DEMO_BUILT, step('publish', '11:06', ACT_AT, 3 * 60000, 13 * 60000)]],
+      ['a push naming the PR\'s branch publishes it from any branch', [...DEMO_BUILD, prompted('11:20', A), published(ACT_AT, 'main', [`git push origin ${A}`])],
+        [...DEMO_BUILT, step('publish', '11:06', ACT_AT, 3 * 60000, 13 * 60000)]],
+      ['opening the PR, not an earlier push, ends publish', [
+        ...DEMO_BUILD, prompted('11:20', A), published('11:21', A, [`git push -u origin ${A}`]), published('11:25', A, ['gh pr create --fill'])],
+        [...DEMO_BUILT, step('publish', '11:06', '11:25', 6 * 60000, 13 * 60000)]],
+      ['a bare push with its output redirected publishes it', [...DEMO_BUILD, prompted('11:20', A), published(ACT_AT, A, ['git push -u origin 2>&1'])],
+        [...DEMO_BUILT, step('publish', '11:06', ACT_AT, 3 * 60000, 13 * 60000)]],
+      ['a held PR whose turns opened on another branch counts each of them that commits to it as a round', [
+        prompted('10:00', 'main'), committed('10:10', A, 'hand back x'), squashed('10:20', A, 'main'), stopped('10:25', 'main'),
+        prompted('10:30', 'main'), plainCommit('10:40', A, 'fix'), stopped('10:45', 'main')],
+        [step('build', '10:10', '10:10', 0, 0), step('boundary', '10:10', '10:20', 10 * 60000, 0), step('review fixes', '10:20', '10:45', 20 * 60000, 5 * 60000, { rounds: 1 })]],
+      ['a PR the agent is building without slice-tdd, not yet squashed, shows build up to its last commit', [
+        prompted('10:00', A), plainCommit('10:20', A, 'one'), stopped('10:30', A)],
+        [step('build', '10:00', '10:20', 20 * 60000, 0)]],
+      ['a PR with no commit yet shows no steps', [prompted('10:00', A), stopped('10:30', A)], []],
+      ['a PR the agent built without slice-tdd keeps its steps, build ending at its last commit before the squash', [
+        prompted('10:00', A), plainCommit('10:20', A, 'one'), plainCommit('10:40', A, 'two'), stopped('10:45', A),
+        prompted('11:00', A), squashed('11:05', A, 'main'), published('11:06', A)],
+        [step('build', '10:00', '10:40', 40 * 60000, 0), step('boundary', '10:40', '11:05', 10 * 60000, 15 * 60000), step('publish', '11:05', '11:06', 1 * 60000, 0)]],
+    ];
+    for (const [what, events, steps] of rows)
+      await t.test(what, t => {
+        const pr = reportFor(t, events, 'demo').prs[0];
+        assert.deepEqual(pr.steps, steps);
+        if (steps.length) assertStepsCover(pr);
+      });
+  });
+
+  test('a PR is by hand when its first commit comes in the turn that squashes it, or it used navigator', async t => {
+    const Y = DEMO_Y;
+    const rows = [
+      ["the loop commits the user's work and squashes it in one turn", [
+        prompted('13:00', Y), stopped('13:01', Y), prompted('13:10', Y), plainCommit('13:11', Y, 'wip'), squashed('13:12', Y, DEMO), published('13:13', Y)], true],
+      ['a navigator session marks it by hand whatever its commits', [
+        prompted('13:00', Y), skillCalled('13:01', Y, 'navigator'), plainCommit('13:20', Y, 'step'), stopped('13:30', Y),
+        prompted('14:00', Y), squashed('14:01', Y, DEMO), published('14:02', Y)], true],
+      ['a navigator called by its plugin name marks it by hand too', [
+        prompted('13:00', Y), skillCalled('13:01', Y, 'navigator:navigator'), plainCommit('13:20', Y, 'step'), stopped('13:30', Y),
+        prompted('14:00', Y), squashed('14:01', Y, DEMO), published('14:02', Y)], true],
+      ['commits in an earlier turn than the squash are the agent\'s', [
+        prompted('13:00', Y), plainCommit('13:20', Y, 'step'), stopped('13:30', Y), prompted('14:00', Y), squashed('14:01', Y, DEMO), published('14:02', Y)], false],
+      ['a slice-tdd skill call is never by hand', [
+        prompted('13:00', Y), skillCalled('13:01', Y), committed('13:05', Y, 'hand back y'), squashed('13:06', Y, DEMO)], false],
+    ];
+    for (const [what, events, byHand] of rows)
+      await t.test(what, t => {
+        const pr = reportFor(t, events, 'demo').prs[0];
+        assert.equal(pr.byHand === true, byHand);
+        if (byHand) assert.deepEqual([pr.steps, pr.phases], [[], []]);
+        else assert.ok(pr.steps?.length > 0, 'an agent-built PR keeps its steps');
+      });
+  });
+
   test("a feature's PRs are its own branches, NN-slug under the feature's name, in NN order", t => {
     const events = [
       prompted('09:00', 'feat/02-b'), committed('09:10', 'feat/02-b', 'acceptance tests for b'),
@@ -388,15 +559,28 @@ describe('the page', () => {
         { phase: 'ACCEPT', start: local(9, 5), end: local(9, 30), ms: 25 * 60000, waitedMs: 0, commits: 1 },
         { phase: 'DESIGN', start: local(9, 30), end: local(9, 58), ms: 12 * 60000 + 1, waitedMs: 15 * 60000 + 59999, commits: 1 },
         { phase: 'TIDY', start: local(9, 58), end: local(10, 0), ms: 2 * 60000, commits: 4 }] }] });
-    assert.match(page.text, /phase times and commit counts, each from the end of the phase before it, less time waiting on you · written/);
-    assert.match(page.text, /ACCEPT 25m 1 commit Dec 14 09:05 → Dec 14 09:30 DESIGN 12m 1 commit Dec 14 09:30 → Dec 14 09:58 · 15m waiting on you TIDY 2m 4 commits Dec 14 09:58 → Dec 14 10:00 ?$/);
+    assert.match(page.text, /running time less time waiting on you, and each phase's commit count · written/);
+    assert.match(page.text, /ACCEPT 25m 1 commit Dec 14 09:05 → Dec 14 09:30 DESIGN 12m 1 commit Dec 14 09:30 → Dec 14 09:58 · 15m waiting on you TIDY 2m 4 commits Dec 14 09:58 → Dec 14 10:00 boundary — review fixes — publish — ?$/);
+  });
+  test("each PR lists its loop steps with slice-tdd's phases inside build, an absent step as —, and a by-hand PR with no figures", () => {
+    const page = openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [
+      { nn: '01', slug: 'a', branch: 'feat/01-a', start: local(9, 0),
+        phases: [{ phase: 'ACCEPT', start: local(9, 0), end: local(9, 20), ms: 20 * 60000, waitedMs: 0, commits: 1 }],
+        steps: [{ step: 'build', start: local(9, 0), end: local(9, 20), ms: 20 * 60000, waitedMs: 0 },
+          { step: 'boundary', start: local(9, 20), end: local(9, 26), ms: 6 * 60000, waitedMs: 0 },
+          { step: 'review fixes', start: local(9, 30), end: local(9, 41), ms: 11 * 60000, waitedMs: 0, rounds: 1 }] },
+      { nn: '02', slug: 'b', branch: 'feat/02-b', start: local(10, 0), byHand: true, phases: [], steps: [] }] });
+    assert.match(page.text, /each PR's slice-loop steps, slice-tdd's phases inside build: running time less time waiting on you, and each phase's commit count · written/);
+    assert.match(page.text, /build 20m Dec 14 09:00 → Dec 14 09:20 ACCEPT 20m 1 commit .*boundary 6m .*review fixes 11m 1 round(?!s) .*publish — /);
+    assert.match(page.text, /PR 02 · by hand · b /);
+    assert.doesNotMatch(page.text.split('PR 02')[1], /\d+m\b/);
   });
 });
 
 describe('the hook', () => {
   test("a session in a linked worktree appends its events to the main repo's log, and the worktree stays clean", t => {
     const root = scratch(t), main = repo(path.join(root, 'main')), wt = path.join(root, 'wt');
-    git(main, 'worktree', 'add', '-q', wt, '-b', 'demo/01-first');
+    git(main, 'worktree', 'add', '-q', '--detach', wt); git(wt, 'switch', '-qc', 'demo/01-first');
     fs.writeFileSync(path.join(wt, 'b'), 'b\n'); git(wt, 'add', '.'); git(wt, 'commit', '-qm', 'slice-tdd: design for x');
     const head = git(wt, 'rev-parse', 'HEAD');
     const command = 'git commit -m "slice-tdd: design for x"';
@@ -445,7 +629,7 @@ describe('the hook', () => {
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'on main');
     git(dir, 'checkout', '-qb', 'demo/01-first');
     const command = 'git commit -qm one && git commit -qm two';
-    const commitOnce = () => hook({ hook_event_name: 'PostToolUse', session_id: 's', cwd: dir, tool_name: 'Bash', tool_input: { command } });
+    const commitOnce = () => bashRan(dir, command);
     assert.equal(commitOnce().status, 0);
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'one'); const one = git(dir, 'rev-parse', 'HEAD');
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'two'); const two = git(dir, 'rev-parse', 'HEAD');
@@ -453,12 +637,70 @@ describe('the hook', () => {
     assert.deepEqual(logOf(dir).map(line => line.commits), [undefined, [{ sha: one, subject: 'one' }, { sha: two, subject: 'two' }]]);
   });
 
+  test('a squash records the ref it reset onto on its commit, and a squash with a branch cut records the branch it was made on', async t => {
+    const squashOn = (t, cutAfter) => {
+      const root = scratch(t), dir = repo(path.join(root, 'r'), 'demo/01-x');
+      git(dir, 'commit', '-q', '--allow-empty', '-m', 'slice-tdd: hand back x');
+      git(dir, 'reset', '-q', '--soft', 'main'); git(dir, 'commit', '-q', '--allow-empty', '-m', 'X works.');
+      const sha = git(dir, 'rev-parse', 'HEAD');
+      if (cutAfter) git(dir, 'switch', '-qc', 'demo/02-y');
+      const command = `git reset -q --soft main && git commit -qm "X works."${cutAfter ? ' && git switch -qc demo/02-y' : ''}`;
+      assert.equal(bashRan(dir, command).status, 0);
+      return { line: logOf(dir)[0], sha };
+    };
+    await t.test('squash alone', t => {
+      const { line, sha } = squashOn(t, false);
+      assert.deepEqual([line.branch, line.commits], ['demo/01-x', [{ sha, subject: 'X works.', reset: 'main' }]]);
+    });
+    await t.test('squash, then cut the next branch, in one command', t => {
+      const { line, sha } = squashOn(t, true);
+      assert.deepEqual([line.branch, line.commits], ['demo/02-y', [{ sha, subject: 'X works.', branch: 'demo/01-x', reset: 'main' }]]);
+    });
+  });
+
+  test('a reset onto any target is recorded as it was, on the oldest commit of the run above it', t => {
+    const root = scratch(t), dir = repo(path.join(root, 'r'), 'demo/01-x');
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'wrong');
+    git(dir, 'reset', '-q', 'HEAD~1');
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'one'); const one = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'two'); const two = git(dir, 'rev-parse', 'HEAD');
+    assert.equal(bashRan(dir, 'git reset HEAD~1 && git commit -qm one && git commit -qm two').status, 0);
+    assert.deepEqual(logOf(dir)[0].commits, [{ sha: one, subject: 'one', reset: 'HEAD~1' }, { sha: two, subject: 'two' }]);
+  });
+
+  test('a Bash command logs each push and PR opening it starts, on any line, and nothing that only mentions one', async t => {
+    const root = scratch(t), dir = repo(path.join(root, 'r'), 'demo/01-x');
+    const long = `gh pr create --base main --head demo/01-x --title "${'t'.repeat(300)}"`;
+    const cases = [
+      ['on later lines', 'git add -A\ngit push -u origin demo/01-x\ngh pr create --base main --head demo/01-x --fill',
+        ['git push -u origin demo/01-x', 'gh pr create --base main --head demo/01-x --fill']],
+      ['after &&, ||, ; and |, with git -C', 'cd x && git -C /r push origin demo/01-x || true; echo | gh pr create --fill',
+        ['git -C /r push origin demo/01-x', 'gh pr create --fill']],
+      ['trimmed to 200 characters', `  ${long}  `, [long.slice(0, 200)]],
+      ['quoted in a commit message', 'git commit -qm "then gh pr create and git push"', undefined],
+      ['git stash push', 'git stash push -m wip', undefined],
+    ];
+    for (const [what, command, acts] of cases)
+      await t.test(what, () => {
+        fs.rmSync(path.join(dir, '.git/flow-log'), { recursive: true, force: true });
+        assert.equal(bashRan(dir, command).status, 0);
+        assert.deepEqual(logOf(dir)[0].acts, acts);
+      });
+  });
+
+  test('a commit command that made no commit after a reset logs its line, without commits', t => {
+    const root = scratch(t), dir = repo(path.join(root, 'r'), 'demo/01-x');
+    git(dir, 'reset', '-q', '--soft', 'main');
+    assert.equal(bashRan(dir, 'git reset --soft main && git commit -qm x').status, 0);
+    assert.deepEqual(logOf(dir).map(({ t, ...rest }) => rest), [{ v: 1, event: 'PostToolUse', session: 's', branch: 'demo/01-x', tool: 'Bash', command: 'git reset --soft main && git commit -qm x' }]);
+  });
+
   test('a commit command with no commit run to read still logs its line, without commits', t => {
     const root = scratch(t), unborn = path.join(root, 'unborn'), expired = repo(path.join(root, 'expired'));
     fs.mkdirSync(unborn); git(unborn, 'init', '-q', '-b', 'main');
     git(expired, 'reflog', 'expire', '--expire=now', '--all');
     for (const dir of [unborn, expired]) {
-      assert.equal(hook({ hook_event_name: 'PostToolUse', session_id: 's', cwd: dir, tool_name: 'Bash', tool_input: { command: 'git commit -qm x' } }).status, 0);
+      assert.equal(bashRan(dir, 'git commit -qm x').status, 0);
       assert.deepEqual(logOf(dir).map(({ t, ...rest }) => rest), [{ v: 1, event: 'PostToolUse', session: 's', branch: 'main', tool: 'Bash', command: 'git commit -qm x' }], dir);
     }
   });
