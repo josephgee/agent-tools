@@ -6,6 +6,10 @@ const { execFileSync, spawnSync } = require('node:child_process');
 
 const USAGE = 'usage: flow-report <feature-slug> [--log FILE] [--out DIR]';
 
+const FEATURE_STEPS = ['spec', 'plan'];
+const STEP_OPENED_BY = { 'feature-spec': 'spec', 'slice-plan': 'plan' };
+const STEP_CLOSING_SKILLS = new Set([...Object.keys(STEP_OPENED_BY), 'slice-loop']);
+
 const PHASE_END_SUBJECTS = [
   ['ACCEPT', /^acceptance tests for /],
   ['DESIGN', /^design for /],
@@ -21,10 +25,10 @@ const PHASE_END_SUBJECTS = [
 function report({ feature, log, out }) {
   const common = !log || !out ? gitCommonDir() : null;
   const events = eachCommitOnceOnItsBranch(readLog(logToRead(log, common)));
-  const prs = prsOf(feature, events);
-  if (!prs.length) fail(`no events for ${feature} in the log`);
+  const prs = prsOf(feature, events), featureSteps = featureStepsOf(feature, events);
+  if (!prs.length && !featureSteps.length) fail(`no events for ${feature} in the log`);
   const dir = out ?? path.join(common, 'flow-log/report', feature);
-  writePage(dir, { v: 1, feature, generated: new Date().toISOString(), prs });
+  writePage(dir, { v: 1, feature, generated: new Date().toISOString(), featureSteps, prs });
   const url = `file://${dir}/index.html`;
   if (!out) spawnSync('cmux', ['browser', 'open', url], { stdio: 'ignore' });
   console.log(`flow-report: ${url}`);
@@ -85,13 +89,11 @@ function prsOf(feature, events) {
 
 function timesOf(branch, prEvents, events) {
   const sessions = new Set(prEvents.map(e => e.session));
-  const sessionEvents = events.filter(e => sessions.has(e.session));
-  const main = mainTurns(sessionEvents);
-  const waits = userWaits(sessionEvents, main);
+  const { waits, turns } = userWaitsAndTurnsOf(events.filter(e => sessions.has(e.session)));
   const commits = prEvents.flatMap(({ t, commits }) => commits.map(commit => ({ ...commit, t })));
   const phases = phasesOf(prEvents, waits);
   const squash = commits.find(commit => isSquash(commit, phases.at(-1)?.end));
-  const pr = { branch, prEvents, events, commits, waits, turns: main.turns, squash };
+  const pr = { branch, prEvents, events, commits, waits, turns, squash };
   if (isByHand(pr)) return { byHand: true, phases: [], steps: [] };
   return { phases, steps: loopStepsOf(pr, phases) };
 }
@@ -100,6 +102,11 @@ function groupBy(items, keyOf) {
   const groups = new Map();
   for (const item of items) groups.set(keyOf(item), [...groups.get(keyOf(item)) ?? [], item]);
   return groups;
+}
+
+function userWaitsAndTurnsOf(sessionEvents) {
+  const main = mainTurns(sessionEvents);
+  return { waits: userWaits(sessionEvents, main), turns: main.turns };
 }
 
 function userWaits(events, { waits, turns }) {
@@ -200,11 +207,15 @@ function isSquash({ reset, t }, buildEnd) {
 }
 
 function isByHand({ prEvents, commits, squash, turns }) {
-  const called = skill => prEvents.some(e => new RegExp(`(^|:)${skill}$`).test(e.skill ?? ''));
+  const called = skill => prEvents.some(e => e.skill !== undefined && skillName(e.skill) === skill);
   if (called('navigator')) return true;
   if (called('slice-tdd') || commits.some(c => rankOf(c.subject) >= 0) || !squash) return false;
   const [firstAt, squashAt] = [Date.parse(commits[0].t), Date.parse(squash.t)];
   return turns.some(({ from, to }) => from <= firstAt && squashAt <= to);
+}
+
+function skillName(invoked) {
+  return invoked.replace(/^.*:/, '');
 }
 
 function loopStepsOf(pr, phases) {
@@ -265,6 +276,60 @@ function rankOf(subject) {
 
 function overlapMs(spans, from, to) {
   return spans.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(b, to) - Math.max(a, from)), 0);
+}
+
+function featureStepsOf(feature, events) {
+  const runsByStep = featureRunsOf(feature, runsOf(events));
+  return FEATURE_STEPS.map(step => [step, runsByStep[step]]).filter(([, runs]) => runs.length).map(([step, runs]) => ({
+    step, start: runs[0].start, end: runs.at(-1).end,
+    ms: runs.reduce((sum, r) => sum + r.ms, 0), waitedMs: runs.reduce((sum, r) => sum + r.waitedMs, 0),
+  }));
+}
+
+function featureRunsOf(feature, runs) {
+  const plan = `slices-${feature}.md`;
+  const commandsNamingPlanIn = run => run.filesPerCommand.filter(files => files.includes(plan));
+  const plans = runs.filter(r => r.step === 'plan' && commandsNamingPlanIn(r).length);
+  const specsNamedBesideThePlanInOneCommand = plans.flatMap(commandsNamingPlanIn).flat().filter(file => file.startsWith('spec-'));
+  const specNames = new Set([`spec-${feature}.md`, ...specsNamedBesideThePlanInOneCommand]);
+  const specs = runs.filter(r => r.step === 'spec' && r.filesPerCommand.flat().some(file => specNames.has(file)));
+  return { spec: specs, plan: plans };
+}
+
+function runsOf(events) {
+  return [...groupBy(events, e => e.session).values()].flatMap(sessionRunsOf)
+    .sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+}
+
+function sessionRunsOf(sessionEvents) {
+  const { waits, turns } = userWaitsAndTurnsOf(sessionEvents);
+  const lastEvent = Date.parse(sessionEvents.at(-1).t);
+  return runBoundsOf(sessionEvents).map(({ step, from, until }) => {
+    const beforeClose = to => until === undefined || to < until;
+    const end = turns.map(turn => turn.to).filter(to => to > from && beforeClose(to)).at(-1) ?? until ?? lastEvent;
+    const filesPerCommand = sessionEvents.filter(e => e.files && Date.parse(e.t) >= from && Date.parse(e.t) <= end).map(e => e.files);
+    return { step, filesPerCommand, ...spanOf(from, end, waits) };
+  });
+}
+
+function runBoundsOf(sessionEvents) {
+  const bounds = [];
+  let open;
+  for (const event of sessionEvents) {
+    const skill = flowSkillOf(event), step = STEP_OPENED_BY[skill];
+    if (skill === undefined || (open && step === open.step)) continue;
+    if (open) open.until = Date.parse(event.t);
+    open = step ? { step, from: Date.parse(event.t) } : undefined;
+    if (open) bounds.push(open);
+  }
+  return bounds;
+}
+
+function flowSkillOf({ agent_id, tool, skill, event, prompt }) {
+  if (agent_id !== undefined) return undefined;
+  const invoked = tool === 'Skill' ? skill : event === 'UserPromptSubmit' ? /^\/(\S+)/.exec(prompt ?? '')?.[1] : undefined;
+  const name = invoked && skillName(invoked);
+  return STEP_CLOSING_SKILLS.has(name) ? name : undefined;
 }
 
 function writePage(dir, data) {

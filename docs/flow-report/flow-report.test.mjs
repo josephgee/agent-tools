@@ -10,6 +10,7 @@ import vm from 'node:vm';
 const TOOL = path.dirname(fileURLToPath(import.meta.url));
 const HOOK = path.join(TOOL, 'flow-hook'), REPORT = path.join(TOOL, 'flow-report');
 const FIXTURE = path.join(TOOL, 'fixtures/flow-view-pr-link.events.jsonl');
+const SPEC_PLAN_FIXTURE = path.join(TOOL, 'fixtures/flow-observability-spec-plan.events.jsonl');
 const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
 
 function scratch(t) {
@@ -305,7 +306,7 @@ describe('the report', () => {
     assert.deepEqual(phased, templates.map(s => [s, !PASSED_OVER.includes(s)]));
   });
 
-  const skillCalled = (when, branch, skill = 'slice-tdd') => ({ v: 1, t: at(when), event: 'PreToolUse', session: 's', branch, tool: 'Skill', skill });
+  const skillCalled = (when, branch, skill = 'slice-tdd', session = 's') => ({ v: 1, t: at(when), event: 'PreToolUse', session, branch, tool: 'Skill', skill });
   const squashed = (when, branch, onto, more = {}) => ({ ...plainCommit(when, branch, 'X works.'), commits: [{ sha: `${branch}@${when}`, subject: 'X works.', reset: onto, ...more }] });
   const published = (when, branch, acts = [`git push -u origin ${branch}`, `gh pr create --base main --head ${branch} --fill`]) =>
     ({ v: 1, t: at(when), event: 'PostToolUse', session: 's', branch, tool: 'Bash', command: 'git add -A', acts });
@@ -475,6 +476,106 @@ describe('the report', () => {
       });
   });
 
+  const onDay13 = time => onDay(13, time);
+  const invoked = (when, skill, session) => ({ ...prompted(when, 'main', session), prompt: `/${skill} demo` });
+  const named = (when, files, session) => ({ v: 1, t: at(when), event: 'PostToolUse', session, branch: 'main', tool: 'Bash', command: 'git add -A', files });
+  const SPEC_SESSION = [invoked(onDay13('09:00'), 'feature-spec', 'spec'), named(onDay13('09:01'), ['spec-demo.md'], 'spec'), stopped(onDay13('09:10'), 'main', 'spec'),
+    prompted(onDay13('11:10'), 'main', 'spec'), stopped(onDay13('11:30'), 'main', 'spec')];
+  const PLAN_SESSION = [invoked(onDay13('13:00'), 'slice-plan', 'plan'), named(onDay13('13:01'), ['spec-demo.md'], 'plan'), named(onDay13('13:05'), ['slices-demo.md'], 'plan'),
+    stopped(onDay13('13:15'), 'main', 'plan'), prompted(onDay13('13:45'), 'main', 'plan'), stopped(onDay13('13:50'), 'main', 'plan')];
+  const SPEC = step('spec', onDay13('09:00'), onDay13('11:30'), 30 * 60000, 120 * 60000);
+  const PLAN = step('plan', onDay13('13:00'), onDay13('13:50'), 20 * 60000, 30 * 60000);
+  const specPlanSteps = (t, events, feature = 'demo') => reportFor(t, events, feature).featureSteps;
+
+  test('the feature view shows a spec step with its running time, before the plan and the PRs', t => {
+    const data = reportFor(t, [...SPEC_SESSION, ...PLAN_SESSION, ...DEMO_BUILD], 'demo');
+    assert.deepEqual(data.featureSteps.map(s => s.step), ['spec', 'plan']);
+    assert.deepEqual(data.featureSteps[0], SPEC, 'its 2h wait on you is in waitedMs, not ms');
+    assert.match(openPage(data).text, /spec 30m .*plan 20m .*PR 01 /);
+  });
+
+  test('the plan step shows its running time, its wait at the alignment gate left out', t => {
+    const data = reportFor(t, [...SPEC_SESSION, ...PLAN_SESSION, ...DEMO_BUILD], 'demo');
+    assert.deepEqual(data.featureSteps[1], PLAN);
+    assert.match(openPage(data).text, /plan 20m /);
+  });
+
+  test('a feature that started at slice-plan shows its spec step as absent', t => {
+    const planOnly = PLAN_SESSION.filter(e => !e.files?.includes('spec-demo.md'));
+    const data = reportFor(t, [...planOnly, ...DEMO_BUILD], 'demo');
+    assert.deepEqual(data.featureSteps, [PLAN]);
+    const { text } = openPage(data);
+    assert.match(text, /spec — /);
+    assert.doesNotMatch(text, /spec 0m/);
+  });
+
+  test("another feature's spec session does not appear in this feature", t => {
+    const OTHER = [invoked(onDay13('09:30'), 'feature-spec', 'other'), named(onDay13('09:31'), ['spec-other.md'], 'other'), stopped(onDay13('09:45'), 'main', 'other')];
+    const events = [...SPEC_SESSION, ...OTHER, ...PLAN_SESSION, ...DEMO_BUILD];
+    assert.deepEqual(specPlanSteps(t, events), [SPEC, PLAN], "other's 15m inside demo's wait leave demo's spec as it was");
+    assert.deepEqual(specPlanSteps(t, events, 'other'), [step('spec', onDay13('09:30'), onDay13('09:45'), 15 * 60000, 0)]);
+  });
+
+  test('on the real feature, the spec and plan steps appear with times from the log', t => {
+    const root = scratch(t), out = path.join(root, 'out');
+    const r = run(REPORT, ['flow-observability', '--log', SPEC_PLAN_FIXTURE, '--out', out], { cwd: root, more: { GIT_CEILING_DIRECTORIES: root } });
+    assert.equal(r.status, 0, r.stderr);
+    const data = readData(out);
+    const COUNTED_FROM_TRANSCRIPT = [
+      { step: 'spec', start: '2026-12-17T21:58:10.895Z', end: '2026-12-17T22:20:06.291Z', ms: 253862, waitedMs: 1061534 },
+      { step: 'plan', start: '2026-12-17T22:20:32.521Z', end: '2026-12-17T23:14:44.595Z', ms: 533988, waitedMs: 2718086 }];
+    assert.deepEqual(data.featureSteps, COUNTED_FROM_TRANSCRIPT);
+    assert.match(openPage(data).text, /spec 4m .*plan 8m /);
+  });
+
+  test('spec and plan steps open at their skill and close at the last turn end before the next one', async t => {
+    const S = 'one';
+    const rows = [
+      ['in one session: spec closes before /slice-plan, plan before /slice-loop', [
+        invoked(onDay13('09:00'), 'feature-spec', S), named(onDay13('09:05'), ['spec-demo.md'], S), stopped(onDay13('09:20'), 'main', S),
+        prompted(onDay13('09:50'), 'main', S), stopped(onDay13('10:00'), 'main', S),
+        invoked(onDay13('10:30'), 'slice-plan', S), named(onDay13('10:35'), ['slices-demo.md'], S), stopped(onDay13('10:50'), 'main', S),
+        invoked(onDay13('11:00'), 'slice-loop', S), stopped(onDay13('11:05'), 'main', S)],
+        [step('spec', onDay13('09:00'), onDay13('10:00'), 30 * 60000, 30 * 60000), step('plan', onDay13('10:30'), onDay13('10:50'), 20 * 60000, 0)]],
+      ['a spec resumed in a second session sums both', [
+        invoked(onDay13('09:00'), 'feature-spec', 'a'), named(onDay13('09:01'), ['spec-demo.md'], 'a'), stopped(onDay13('09:20'), 'main', 'a'),
+        invoked(onDay13('14:00'), 'feature-spec', 'b'), named(onDay13('14:01'), ['spec-demo.md'], 'b'), stopped(onDay13('14:10'), 'main', 'b')],
+        [step('spec', onDay13('09:00'), onDay13('14:10'), 30 * 60000, 0)]],
+      ['a spec of another name counts when one command of the plan session names it beside the plan', [
+        invoked(onDay13('09:00'), 'feature-spec', 'a'), named(onDay13('09:01'), ['spec-csv.md'], 'a'), stopped(onDay13('09:10'), 'main', 'a'),
+        invoked(onDay13('10:00'), 'slice-plan', 'b'), named(onDay13('10:01'), ['spec-csv.md', 'slices-demo.md'], 'b'), stopped(onDay13('10:20'), 'main', 'b')],
+        [step('spec', onDay13('09:00'), onDay13('09:10'), 10 * 60000, 0), step('plan', onDay13('10:00'), onDay13('10:20'), 20 * 60000, 0)]],
+      ['a spec of another name the plan only looked at is not this feature\'s', [
+        invoked(onDay13('09:00'), 'feature-spec', 'a'), named(onDay13('09:01'), ['spec-csv.md'], 'a'), stopped(onDay13('09:10'), 'main', 'a'),
+        invoked(onDay13('10:00'), 'slice-plan', 'b'), named(onDay13('10:01'), ['spec-csv.md'], 'b'), named(onDay13('10:02'), ['slices-demo.md'], 'b'),
+        stopped(onDay13('10:20'), 'main', 'b')],
+        [step('plan', onDay13('10:00'), onDay13('10:20'), 20 * 60000, 0)]],
+      ['a spec of another name named beside the plan outside the plan session is not this feature\'s', [
+        invoked(onDay13('09:00'), 'feature-spec', 'a'), named(onDay13('09:01'), ['spec-csv.md'], 'a'), stopped(onDay13('09:10'), 'main', 'a'),
+        invoked(onDay13('10:00'), 'slice-plan', 'b'), named(onDay13('10:02'), ['slices-demo.md'], 'b'),
+        stopped(onDay13('10:20'), 'main', 'b'), invoked(onDay13('10:30'), 'slice-loop', 'b'), named(onDay13('10:31'), ['spec-csv.md', 'slices-demo.md'], 'b'),
+        stopped(onDay13('10:40'), 'main', 'b')],
+        [step('plan', onDay13('10:00'), onDay13('10:20'), 20 * 60000, 0)]],
+      ['a step its session leaves in the same turn ends at the next invocation', [
+        invoked(onDay13('09:00'), 'feature-spec', S), named(onDay13('09:05'), ['spec-demo.md'], S),
+        skillCalled(onDay13('09:10'), 'main', 'slice-plan', S), named(onDay13('09:15'), ['slices-demo.md'], S), stopped(onDay13('09:30'), 'main', S)],
+        [step('spec', onDay13('09:00'), onDay13('09:10'), 10 * 60000, 0), step('plan', onDay13('09:10'), onDay13('09:30'), 20 * 60000, 0)]],
+      ['invoking an open step again, typed or by a Skill call, changes nothing', [
+        invoked(onDay13('09:00'), 'feature-spec', S), skillCalled(onDay13('09:01'), 'main', 'agent-tools:feature-spec', S),
+        named(onDay13('09:02'), ['spec-demo.md'], S), stopped(onDay13('09:10'), 'main', S),
+        invoked(onDay13('09:40'), 'feature-spec', S), stopped(onDay13('09:50'), 'main', S)],
+        [step('spec', onDay13('09:00'), onDay13('09:50'), 20 * 60000, 30 * 60000)]],
+      ['a Skill call opens a step as a typed command does; a subagent\'s does not', [
+        prompted(onDay13('09:00'), 'main', S), skillCalled(onDay13('09:01'), 'main', 'agent-tools:slice-plan', S),
+        named(onDay13('09:02'), ['slices-demo.md'], S), stopped(onDay13('09:20'), 'main', S),
+        prompted(onDay13('10:00'), 'main', 'c'), { ...skillCalled(onDay13('10:01'), 'main', 'feature-spec', 'c'), agent_id: 'a1' },
+        named(onDay13('10:02'), ['spec-demo.md'], 'c'), stopped(onDay13('10:10'), 'main', 'c')],
+        [step('plan', onDay13('09:01'), onDay13('09:20'), 19 * 60000, 0)]],
+    ];
+    for (const [what, events, steps] of rows)
+      await t.test(what, t => assert.deepEqual(specPlanSteps(t, events), steps));
+  });
+
   test("a feature's PRs are its own branches, NN-slug under the feature's name, in NN order", t => {
     const events = [
       prompted('09:00', 'feat/02-b'), committed('09:10', 'feat/02-b', 'acceptance tests for b'),
@@ -574,6 +675,13 @@ describe('the page', () => {
     assert.match(page.text, /build 20m Dec 14 09:00 → Dec 14 09:20 ACCEPT 20m 1 commit .*boundary 6m .*review fixes 11m 1 round(?!s) .*publish — /);
     assert.match(page.text, /PR 02 · by hand · b /);
     assert.doesNotMatch(page.text.split('PR 02')[1], /\d+m\b/);
+  });
+  test('the page shows the spec and plan steps before the PRs, an absent one as —, and renders a page written before them', () => {
+    const PR = { nn: '01', slug: 'a', branch: 'feat/01-a', start: local(11, 0), phases: [], steps: [] };
+    const page = openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [PR],
+      featureSteps: [{ step: 'plan', start: local(9, 0), end: local(9, 50), ms: 20 * 60000 + 59999, waitedMs: 30 * 60000 }] });
+    assert.match(page.text, /spec — plan 20m Dec 14 09:00 → Dec 14 09:50 · 30m waiting on you .*PR 01 /);
+    assert.match(openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [PR] }).text, /spec — plan — .*PR 01 /);
   });
 });
 
@@ -685,6 +793,19 @@ describe('the hook', () => {
         fs.rmSync(path.join(dir, '.git/flow-log'), { recursive: true, force: true });
         assert.equal(bashRan(dir, command).status, 0);
         assert.deepEqual(logOf(dir)[0].acts, acts);
+      });
+  });
+
+  test('a Bash command logs the spec and plan files it names, on any line, once each', async t => {
+    const root = scratch(t), dir = repo(path.join(root, 'r'));
+    const rows = [
+      ['a name on a later line', "git add -A\nprintf 'plans/spec-demo.md\\n' >> .git/info/exclude", ['spec-demo.md']],
+      ['plan and spec on one line, each once', 'cat plans/slices-demo.md plans/spec-demo.md && head "plans/slices-demo.md"', ['slices-demo.md', 'spec-demo.md']],
+    ];
+    for (const [what, command, files] of rows)
+      await t.test(what, () => {
+        assert.equal(bashRan(dir, command).status, 0);
+        assert.deepEqual(logOf(dir).at(-1).files, files);
       });
   });
 
