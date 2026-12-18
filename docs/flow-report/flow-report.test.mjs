@@ -124,6 +124,7 @@ describe('the report', () => {
     ...to ? [{ v: 1, t: at(to), event: 'SubagentStop', session, agent_id, agent_type: 'general-purpose', branch }] : []];
   const committed = (when, branch, subject, sha = `${branch}@${when}`) => ({ v: 1, t: at(when), event: 'PostToolUse', session: 's', branch,
     tool: 'Bash', command: 'git commit -qam x', commits: [{ sha, subject: `slice-tdd: ${subject}` }] });
+  const plainCommit = (when, branch, subject) => ({ ...committed(when, branch, 'x'), commits: [{ sha: `${branch}@${when}`, subject }] });
 
   function reportFor(t, events, feature = 'feat') {
     const root = scratch(t), log = path.join(root, 'events.jsonl'), out = path.join(root, 'out');
@@ -203,19 +204,75 @@ describe('the report', () => {
       ['lines appended out of time order count in time order', [
         committed('10:20', A, 'design for a'), prompted('10:00', A), committed('10:05', A, 'acceptance tests for a')],
         [['ACCEPT', 5], ['DESIGN', 15]]],
-      ['a commit for a phase already passed changes nothing', [
+      ['a commit for a phase already passed changes no phase\'s time', [
         prompted('10:00', A), committed('10:05', A, 'acceptance tests for a'), committed('10:20', A, 'design for a'), committed('10:30', A, 'red for a'),
         committed('10:40', A, 'amend — the test was wrong'), committed('10:50', A, 'tidy for a'), committed('10:55', A, 'red for a'),
         committed('11:00', A, 'review fix — a name'), committed('11:10', A, 'make room for a'), committed('11:20', A, 'hand back a')],
         [['ACCEPT', 5], ['DESIGN', 15], ['RED', 10], ['GREEN', 10], ['TIDY', 10], ['REVIEW', 10], ['HAND BACK', 20]]],
-      ['commits that set no phase, and commits that are not slice-tdd\'s, are passed over', [
+      ['commits that set no phase, and commits that are not slice-tdd\'s, change no phase\'s time', [
         prompted('10:00', A), committed('10:05', A, 'acceptance tests for a'), committed('10:10', A, 'R7 laid for a'), committed('10:20', A, 'design for a'),
         committed('10:25', A, 'update the old test for a'), committed('10:30', A, 'pin x'), committed('10:35', A, 'blocked — too big'),
-        { ...committed('10:40', A, 'x'), commits: [{ sha: 'plain', subject: 'Add a thing' }] }, committed('10:50', A, 'implement a')],
+        plainCommit('10:40', A, 'Add a thing'), committed('10:50', A, 'implement a')],
         [['ACCEPT', 5], ['DESIGN', 15], ['IMPLEMENT', 30]]],
     ];
     for (const [what, events, phases] of rows)
       await t.test(what, t => assert.deepEqual(phasesFor(t, events), [{ pr: '01 a', phases }]));
+  });
+
+  const DEMO = 'demo/01-x';
+  const DEMO_TIDY = [prompted('10:00', DEMO), committed('10:10', DEMO, 'green complete for x'), committed('10:20', DEMO, 'tidy — one'),
+    committed('10:25', DEMO, 'tidy — two'), committed('10:30', DEMO, 'tidy — three'), committed('10:38', DEMO, 'tidy for x')];
+
+  test('a phase shows how many commits it was made of', t => {
+    const data = reportFor(t, DEMO_TIDY, 'demo');
+    const phases = data.prs[0].phases;
+    assert.deepEqual(phases.map(p => [p.phase, minutes(p), p.commits]), [['GREEN', 10, 1], ['TIDY', 28, 4]]);
+    const { text } = openPage(data);
+    assert.match(text, /GREEN 10m 1 commit(?!s)/);
+    assert.match(text, /TIDY 28m 4 commits/);
+  });
+
+  test('a commit that sets no phase counts in the phase whose ending commit comes next', async t => {
+    const A = 'feat/01-a';
+    const counts = (t, events) => reportFor(t, events).prs.map(pr => pr.phases.map(p => [p.phase, p.commits]));
+    const demoWithStrays = [...DEMO_TIDY, committed('10:24', DEMO, 'update the old test for x'), plainCommit('10:26', DEMO, 'fix typo')];
+    await t.test('an update commit and a plain commit made during TIDY count in TIDY, and the counts sum to the log\'s 7 commits', t => {
+      const data = reportFor(t, demoWithStrays, 'demo');
+      assert.deepEqual(data.prs[0].phases.map(p => [p.phase, minutes(p), p.commits]), [['GREEN', 10, 1], ['TIDY', 28, 6]]);
+      assert.equal(data.prs[0].phases.reduce((sum, p) => sum + p.commits, 0), 7);
+    });
+    const rows = [
+      ['one command making design, red and update: the update counts in the phase that ends next', [
+        prompted('10:00', A),
+        { ...committed('10:20', A, 'x'), commits: [{ sha: 'd1', subject: 'slice-tdd: design for a' }, { sha: 'r1', subject: 'slice-tdd: red for a' }, { sha: 'u1', subject: 'slice-tdd: update x for a' }] },
+        committed('10:30', A, 'green complete for a')],
+        [['DESIGN', 1], ['RED', 1], ['GREEN', 2]]],
+      ['a commit for a phase already passed counts in the phase that ends next', [
+        prompted('10:00', A), committed('10:05', A, 'tidy for a'), committed('10:10', A, 'red for a'), committed('10:20', A, 'review done for a')],
+        [['TIDY', 1], ['REVIEW', 2]]],
+      ['commits before the first phase-ending commit count in the first phase', [
+        prompted('10:00', A), plainCommit('10:01', A, 'Add a thing'), committed('10:02', A, 'R7 laid for a'), committed('10:05', A, 'acceptance tests for a')],
+        [['ACCEPT', 3]]],
+      ['a commit after the last phase ends is counted in no phase', [
+        prompted('10:00', A), committed('10:05', A, 'acceptance tests for a'), committed('10:20', A, 'design for a'), plainCommit('10:30', A, 'fix typo')],
+        [['ACCEPT', 1], ['DESIGN', 1]]],
+      ['ship and hand back both count in HAND BACK', [
+        prompted('10:00', A), committed('10:05', A, 'review done for a'), committed('10:10', A, 'ship a'), committed('10:15', A, 'hand back a')],
+        [['REVIEW', 1], ['HAND BACK', 2]]],
+    ];
+    for (const [what, events, phases] of rows)
+      await t.test(what, t => assert.deepEqual(counts(t, events), [phases]));
+  });
+
+  test('on the real feature, each phase counts the commits recorded for it', t => {
+    const { out } = reportOnFixture(t);
+    const data = readData(out);
+    const COUNTED_FROM_FIXTURE = [
+      [1, 1, 2, 1, 1, 2, 8, 2], [1, 1, 1, 1, 2, 2, 26, 2], [1, 1, 2, 2, 3, 2, 8, 2], [1, 1, 1, 1, 3, 4, 10, 2],
+      [1, 1, 1, 1, 3, 2, 8, 2], [1, 1, 4, 1, 2, 3, 5, 2], [1, 1, 2, 1, 2, 3, 6, 2]];
+    assert.deepEqual(data.prs.map(pr => pr.phases.map(p => p.commits)), COUNTED_FROM_FIXTURE);
+    const pr01 = openPage(data).text.split('PR 02')[0];
+    assert.match(pr01, /TIDY 2m 2 commits /);
   });
 
   test('each slice-tdd commit subject names its phase', t => {
@@ -314,25 +371,25 @@ describe('the page', () => {
   test("the page shows the feature, its PRs in order, and each PR's phases with their minutes", () => {
     const page = openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [
       { nn: '01', slug: 'a', branch: 'feat/01-a', start: local(9, 5), phases: [
-        { phase: 'ACCEPT', start: local(9, 5), end: local(9, 30), ms: 25 * 60000 },
-        { phase: 'DESIGN', start: local(9, 30), end: local(9, 58), ms: 28 * 60000 + 59999 }] },
+        { phase: 'ACCEPT', start: local(9, 5), end: local(9, 30), ms: 25 * 60000, commits: 1 },
+        { phase: 'DESIGN', start: local(9, 30), end: local(9, 58), ms: 28 * 60000 + 59999, commits: 3 }] },
       { nn: '02', slug: 'b', branch: 'feat/02-b', start: local(10, 0), phases: [
-        { phase: 'HAND BACK', start: local(10, 0), end: local(10, 0), ms: 0 }] },
+        { phase: 'HAND BACK', start: local(10, 0), end: local(10, 0), ms: 0, commits: 2 }] },
     ] });
     assert.equal(page.title, 'feat');
     assert.match(page.html, /<h1>feat<\/h1>/);
     assert.deepEqual([...page.text.matchAll(/PR (\d+) · (\w+)/g)].map(([, nn, slug]) => `${nn} ${slug}`), ['01 a', '02 b']);
-    assert.match(page.text, /ACCEPT 25m Dec 14 09:05 → Dec 14 09:30 DESIGN 28m Dec 14 09:30 → Dec 14 09:58 .*HAND BACK 0m/);
+    assert.match(page.text, /ACCEPT 25m 1 commit Dec 14 09:05 → Dec 14 09:30 DESIGN 28m 3 commits Dec 14 09:30 → Dec 14 09:58 .*HAND BACK 0m 2 commits /);
   });
 
   test("a phase's time is its running time, with the time it waited on you beside its range", () => {
     const page = openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [
       { nn: '01', slug: 'a', branch: 'feat/01-a', start: local(9, 5), phases: [
-        { phase: 'ACCEPT', start: local(9, 5), end: local(9, 30), ms: 25 * 60000, waitedMs: 0 },
-        { phase: 'DESIGN', start: local(9, 30), end: local(9, 58), ms: 12 * 60000 + 1, waitedMs: 15 * 60000 + 59999 },
-        { phase: 'TIDY', start: local(9, 58), end: local(10, 0), ms: 2 * 60000 }] }] });
-    assert.match(page.text, /phase times, each from the end of the phase before it, less time waiting on you · written/);
-    assert.match(page.text, /ACCEPT 25m Dec 14 09:05 → Dec 14 09:30 DESIGN 12m Dec 14 09:30 → Dec 14 09:58 · 15m waiting on you TIDY 2m Dec 14 09:58 → Dec 14 10:00 ?$/);
+        { phase: 'ACCEPT', start: local(9, 5), end: local(9, 30), ms: 25 * 60000, waitedMs: 0, commits: 1 },
+        { phase: 'DESIGN', start: local(9, 30), end: local(9, 58), ms: 12 * 60000 + 1, waitedMs: 15 * 60000 + 59999, commits: 1 },
+        { phase: 'TIDY', start: local(9, 58), end: local(10, 0), ms: 2 * 60000, commits: 4 }] }] });
+    assert.match(page.text, /phase times and commit counts, each from the end of the phase before it, less time waiting on you · written/);
+    assert.match(page.text, /ACCEPT 25m 1 commit Dec 14 09:05 → Dec 14 09:30 DESIGN 12m 1 commit Dec 14 09:30 → Dec 14 09:58 · 15m waiting on you TIDY 2m 4 commits Dec 14 09:58 → Dec 14 10:00 ?$/);
   });
 });
 

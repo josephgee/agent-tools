@@ -16,7 +16,9 @@ h2{font-size:15px;margin:0 0 8px}
 .pr{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:14px 0}
 table{width:100%;border-collapse:collapse;font-size:13px}
 td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
-td.time{text-align:right;font-variant-numeric:tabular-nums;width:6em}
+td.time,td.commits{text-align:right;font-variant-numeric:tabular-nums}
+td.time{width:6em}
+td.commits{width:7em}
 </style>
 </head>
 <body>
@@ -25,16 +27,17 @@ td.time{text-align:right;font-variant-numeric:tabular-nums;width:6em}
 <script>
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const minutes = ms => `${Math.floor(ms / 60000)}m`;
+const commitCount = n => `${n} commit${n === 1 ? '' : 's'}`;
 const pad = n => String(n).padStart(2, '0');
 const local = iso => { const d = new Date(iso); return `${d.toDateString().slice(4, 10)} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
 const data = window.REPORT_DATA;
 document.title = data.feature;
 document.querySelector('#app').innerHTML =
-  `<h1>${esc(data.feature)}</h1><p class="meta">slice-tdd phase times, each from the end of the phase before it, less time waiting on you · written ${esc(local(data.generated))}</p>` +
+  `<h1>${esc(data.feature)}</h1><p class="meta">slice-tdd phase times and commit counts, each from the end of the phase before it, less time waiting on you · written ${esc(local(data.generated))}</p>` +
   data.prs.map(pr => `<section class="pr"><h2>PR ${esc(pr.nn)} · ${esc(pr.slug)}</h2>
     <p class="meta">${esc(pr.branch)} · first event ${esc(local(pr.start))}</p>
-    <table>${pr.phases.map(p => `<tr><td>${esc(p.phase)}</td><td class="time">${minutes(p.ms)}</td>
+    <table>${pr.phases.map(p => `<tr><td>${esc(p.phase)}</td><td class="time">${minutes(p.ms)}</td><td class="commits">${commitCount(p.commits)}</td>
       <td class="meta">${esc(local(p.start))} → ${esc(local(p.end))}${p.waitedMs > 0 ? ` · ${minutes(p.waitedMs)} waiting on you` : ''}</td></tr>`).join('')}</table></section>`).join('');
 </script>
 </body>
