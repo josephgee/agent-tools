@@ -1,0 +1,101 @@
+#!/usr/bin/env node
+'use strict';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+
+const MATCHER_OF_EVENT = {
+  SessionStart: null, SessionEnd: null, UserPromptSubmit: null, Stop: null,
+  SubagentStart: null, SubagentStop: null, PreCompact: null, PostCompact: null,
+  PreToolUse: 'Agent|Task|Skill', PostToolUse: 'Bash', PostToolUseFailure: 'Bash',
+};
+
+if (process.argv[2] === 'install') install();
+else {
+  try { logEvent(JSON.parse(fs.readFileSync(0, 'utf8'))); } catch {}
+}
+
+function logEvent(payload) {
+  if (typeof payload?.cwd !== 'string') return;
+  const common = git(payload.cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+  fs.mkdirSync(path.join(common, 'flow-log'), { recursive: true });
+  fs.appendFileSync(path.join(common, 'flow-log/events.jsonl'), JSON.stringify(eventLine(payload)) + '\n');
+}
+
+function eventLine(payload) {
+  const input = payload.tool_input ?? {}, tool = payload.tool_name;
+  const command = typeof input.command === 'string' ? input.command : undefined;
+  return {
+    v: 1, t: new Date().toISOString(), event: payload.hook_event_name, session: payload.session_id,
+    prompt_id: payload.prompt_id, agent_id: payload.agent_id, agent_type: payload.agent_type, branch: currentBranch(payload.cwd),
+    prompt: typeof payload.prompt === 'string' ? payload.prompt.slice(0, 4000) : undefined,
+    tool, command: command?.split('\n')[0].slice(0, 200), skill: input.skill,
+    description: tool === 'Bash' ? undefined : input.description, subagent_type: input.subagent_type,
+    failed: payload.hook_event_name === 'PostToolUseFailure' || undefined,
+    commits: tool === 'Bash' && command?.includes('commit') ? latestCommitRun(payload.cwd) : undefined,
+  };
+}
+
+function currentBranch(cwd) {
+  try { return git(cwd, 'symbolic-ref', '--short', '-q', 'HEAD'); } catch { return ''; }
+}
+
+function latestCommitRun(cwd) {
+  let reflog;
+  try { reflog = git(cwd, 'log', '-g', '-n', '10', '--format=%H%x1f%gs%x1f%s'); } catch { return undefined; }
+  const commits = [];
+  for (const entry of reflog.split('\n')) {
+    const [sha, action, subject] = entry.split('\x1f');
+    if (!action?.startsWith('commit')) break;
+    commits.unshift({ sha, subject });
+  }
+  return commits.length ? commits : undefined;
+}
+
+function git(cwd, ...args) {
+  return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).replace(/\n$/, '');
+}
+
+function install() {
+  const file = path.join(os.homedir(), '.claude/settings.json');
+  const { settings, exists } = readSettings(file);
+  const before = JSON.stringify(settings);
+  addFlowHook(settings, fs.realpathSync(__filename));
+  if (JSON.stringify(settings) === before) return console.log(`flow-hook: already installed in ${file}`);
+  writeSettings(exists ? fs.realpathSync(file) : file, settings);
+  console.log(`flow-hook: installed in ${file}`);
+}
+
+function readSettings(file) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
+    if (e.code === 'ENOENT') return { settings: {}, exists: false };
+    throw e;
+  }
+  let settings, problem = 'not a JSON object';
+  try { settings = JSON.parse(text); } catch (e) { problem = e.message; }
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+    console.error(`flow-hook: cannot parse ${file} (${problem}); left it as it is`);
+    process.exit(1);
+  }
+  return { settings, exists: true };
+}
+
+function addFlowHook(settings, hookPath) {
+  const hooks = settings.hooks ??= {};
+  for (const [event, matcher] of Object.entries(MATCHER_OF_EVENT)) {
+    const groups = hooks[event] ??= [];
+    const ours = groups.flatMap(g => g.hooks).filter(h => /(^|\/)flow-hook$/.test(h.command));
+    for (const handler of ours) handler.command = hookPath;
+    if (!ours.length) groups.push({ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: hookPath, timeout: 5 }] });
+  }
+}
+
+function writeSettings(target, settings) {
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const temp = `${target}.flow-hook-${process.pid}`;
+  const mode = fs.existsSync(target) ? fs.statSync(target).mode : 0o644;
+  fs.writeFileSync(temp, JSON.stringify(settings, null, 2) + '\n', { mode });
+  fs.renameSync(temp, target);
+}

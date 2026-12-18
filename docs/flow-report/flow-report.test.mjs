@@ -1,0 +1,440 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+const TOOL = path.dirname(fileURLToPath(import.meta.url));
+const HOOK = path.join(TOOL, 'flow-hook'), REPORT = path.join(TOOL, 'flow-report');
+const FIXTURE = path.join(TOOL, 'fixtures/flow-view-pr-link.events.jsonl');
+const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+
+function scratch(t) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'flow-report-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  return root;
+}
+const git = (cwd, ...args) => {
+  const r = spawnSync('git', args, { cwd, env, encoding: 'utf8' });
+  assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+  return r.stdout.trim();
+};
+function repo(dir, branch) {
+  fs.mkdirSync(dir, { recursive: true });
+  git(dir, 'init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(dir, 'a'), 'a\n');
+  git(dir, 'add', '.'); git(dir, 'commit', '-qm', 'a');
+  if (branch) git(dir, 'checkout', '-qb', branch);
+  return dir;
+}
+const hook = (payload, more = {}) => spawnSync(HOOK, [], { input: JSON.stringify(payload), encoding: 'utf8', env: { ...env, ...more }, timeout: 60000 });
+const run = (tool, args, { cwd, more = {} }) => spawnSync(tool, args, { cwd, encoding: 'utf8', env: { ...env, ...more }, timeout: 60000 });
+const logOf = dir => fs.readFileSync(path.join(dir, '.git/flow-log/events.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+
+function fakeCmux(root) {
+  const bin = path.join(root, 'bin'), calls = path.join(root, 'cmux-calls');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'cmux'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\n`, { mode: 0o755 });
+  return { PATH: `${bin}:${process.env.PATH}`, calls: () => { try { return fs.readFileSync(calls, 'utf8').trim().split('\n'); } catch { return []; } } };
+}
+
+function readData(dir) {
+  const context = { window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(dir, 'data.js'), 'utf8'), context);
+  return JSON.parse(JSON.stringify(context.window.REPORT_DATA));
+}
+const minutes = phase => Math.floor(phase.ms / 60000);
+const FLOW_HANDLER = { type: 'command', command: fs.realpathSync(HOOK), timeout: 5 };
+function assertFlowHookAdded(settings) {
+  assert.deepEqual(settings.hooks.Stop, [{ hooks: [FLOW_HANDLER] }]);
+  assert.deepEqual(settings.hooks.PostToolUseFailure, [{ matcher: 'Bash', hooks: [FLOW_HANDLER] }]);
+}
+
+
+const PR_LINK = ['01 slice-link', '02 link-refresh', '03 no-pr-label', '04 unreachable-message', '05 closed-mark', '06 scroll-to-card', '07 not-started-status'];
+
+function reportOnFixture(t) {
+  const root = scratch(t), out = path.join(root, 'out'), cmux = fakeCmux(root);
+  const r = run(REPORT, ['flow-view-pr-link', '--log', FIXTURE, '--out', out], { cwd: root, more: { PATH: cmux.PATH, GIT_CEILING_DIRECTORIES: root } });
+  assert.equal(r.status, 0, r.stderr);
+  return { out, stdout: r.stdout, cmux };
+}
+
+describe('the report', () => {
+  test('the report for flow-view-pr-link lists its PRs in order, each with its slice-tdd phases in order and their elapsed times', t => {
+    const { out } = reportOnFixture(t);
+    const data = readData(out);
+    assert.equal(data.feature, 'flow-view-pr-link');
+    assert.deepEqual(data.prs.map(pr => `${pr.nn} ${pr.slug}`), PR_LINK);
+    assert.deepEqual(data.prs.map(pr => pr.branch), PR_LINK.map(nn => `flow-view-pr-link/${nn.replace(' ', '-')}`));
+    const design = data.prs[0].phases.find(p => p.phase === 'DESIGN');
+    assert.deepEqual([design.start.slice(0, 16), design.end.slice(0, 16), minutes(design)], ['2026-12-14T16:38', '2026-12-14T17:06', 28],
+      'DESIGN runs from the acceptance commit to the design commit');
+    const ALL = ['ACCEPT', 'DESIGN', 'MAKE ROOM', 'RED', 'GREEN', 'TIDY', 'REVIEW', 'HAND BACK'];
+    assert.deepEqual(data.prs.map(pr => pr.phases.map(p => p.phase)), [ALL, ALL, ALL, ALL, ALL, ALL, ALL]);
+    assert.deepEqual(data.prs.map(pr => pr.phases.map(minutes)), [
+      [21, 28, 5, 4, 3, 2, 17, 4], [17, 31, 3, 1, 6, 10, 169, 3], [0, 20, 4, 3, 16, 3, 41, 9], [0, 15, 0, 4, 3, 18, 21, 13],
+      [0, 9, 0, 2, 3, 2, 25, 3], [0, 7, 8, 0, 2, 3, 10, 3], [0, 10, 1, 1, 2, 3, 12, 3]]);
+  });
+
+  test('--out writes the page and its data there, prints its file:// URL, and opens nothing', t => {
+    const { out, stdout, cmux } = reportOnFixture(t);
+    assert.deepEqual(fs.readdirSync(out).sort(), ['data.js', 'index.html']);
+    assert.equal(fs.readFileSync(path.join(out, 'index.html'), 'utf8'), fs.readFileSync(path.join(TOOL, 'flow-report.html'), 'utf8'));
+    assert.match(stdout, new RegExp(`file://${out}/index\\.html`));
+    assert.deepEqual(cmux.calls(), []);
+  });
+
+  const started = (hhmm, branch) => ({ v: 1, t: `2026-12-14T${hhmm}:00.000Z`, event: 'UserPromptSubmit', session: 's', branch });
+  const committed = (hhmm, branch, subject, sha = `${branch}@${hhmm}`) => ({ v: 1, t: `2026-12-14T${hhmm}:00.000Z`, event: 'PostToolUse', session: 's', branch,
+    tool: 'Bash', command: 'git commit -qam x', commits: [{ sha, subject: `slice-tdd: ${subject}` }] });
+
+  function phasesFor(t, events, feature = 'feat') {
+    const root = scratch(t), log = path.join(root, 'events.jsonl'), out = path.join(root, 'out');
+    fs.writeFileSync(log, events.map(e => JSON.stringify(e)).join('\n') + '\n');
+    const r = run(REPORT, [feature, '--log', log, '--out', out], { cwd: root, more: { GIT_CEILING_DIRECTORIES: root } });
+    assert.equal(r.status, 0, r.stderr);
+    return readData(out).prs.map(pr => ({ pr: `${pr.nn} ${pr.slug}`, phases: pr.phases.map(p => [p.phase, minutes(p)]) }));
+  }
+
+  test('phases come from the commits the hook recorded, each timed from the end of the phase before it', async t => {
+    const A = 'feat/01-a';
+    const rows = [
+      ['each phase ends at its last commit; the first starts at the branch\'s first event, whoever sent it', [
+        { ...started('09:55', A), agent_id: 'sub', agent_type: 'general-purpose' }, committed('10:05', A, 'acceptance tests for a'), committed('10:20', A, 'design for a'),
+        committed('10:30', A, 'red for a'), committed('10:40', A, 'green 3 for a'), committed('10:50', A, 'green complete for a'), committed('11:00', A, 'tidy for a'),
+        committed('11:10', A, 'start review of a'), committed('11:25', A, 'review done for a'), committed('11:30', A, 'ship a')],
+        [['ACCEPT', 10], ['DESIGN', 15], ['RED', 10], ['GREEN', 20], ['TIDY', 10], ['REVIEW', 25], ['HAND BACK', 5]]],
+      ['a sha recorded again later counts only where it was first recorded', [
+        started('10:00', A), committed('10:05', A, 'acceptance tests for a', 'x1'), committed('10:20', A, 'design for a', 'x2'),
+        committed('10:45', A, 'design for a', 'x2'), committed('10:50', A, 'red for a', 'x3')],
+        [['ACCEPT', 5], ['DESIGN', 15], ['RED', 30]]],
+      ['a commit first recorded on another branch, such as the one the PR was cut from, is not the PR\'s', [
+        committed('09:50', 'main', 'pin x before y', 'm1'), started('10:00', A), committed('10:01', A, 'pin x before y', 'm1'),
+        committed('10:05', A, 'acceptance tests for a'), committed('10:20', A, 'design for a')],
+        [['ACCEPT', 5], ['DESIGN', 15]]],
+      ['each commit one command made counts', [
+        started('10:00', A), committed('10:05', A, 'acceptance tests for a'),
+        { ...committed('10:20', A, 'x'), commits: [{ sha: 'd1', subject: 'slice-tdd: design for a' }, { sha: 'r1', subject: 'slice-tdd: red for a' }, { sha: 'u1', subject: 'slice-tdd: update x for a' }] },
+        committed('10:30', A, 'green complete for a')],
+        [['ACCEPT', 5], ['DESIGN', 15], ['RED', 0], ['GREEN', 10]]],
+      ['lines appended out of time order count in time order', [
+        committed('10:20', A, 'design for a'), started('10:00', A), committed('10:05', A, 'acceptance tests for a')],
+        [['ACCEPT', 5], ['DESIGN', 15]]],
+      ['a commit for a phase already passed changes nothing', [
+        started('10:00', A), committed('10:05', A, 'acceptance tests for a'), committed('10:20', A, 'design for a'), committed('10:30', A, 'red for a'),
+        committed('10:40', A, 'amend — the test was wrong'), committed('10:50', A, 'tidy for a'), committed('10:55', A, 'red for a'),
+        committed('11:00', A, 'review fix — a name'), committed('11:10', A, 'make room for a'), committed('11:20', A, 'hand back a')],
+        [['ACCEPT', 5], ['DESIGN', 15], ['RED', 10], ['GREEN', 10], ['TIDY', 10], ['REVIEW', 10], ['HAND BACK', 20]]],
+      ['commits that set no phase, and commits that are not slice-tdd\'s, are passed over', [
+        started('10:00', A), committed('10:05', A, 'acceptance tests for a'), committed('10:10', A, 'R7 laid for a'), committed('10:20', A, 'design for a'),
+        committed('10:25', A, 'update the old test for a'), committed('10:30', A, 'pin x'), committed('10:35', A, 'blocked — too big'),
+        { ...committed('10:40', A, 'x'), commits: [{ sha: 'plain', subject: 'Add a thing' }] }, committed('10:50', A, 'implement a')],
+        [['ACCEPT', 5], ['DESIGN', 15], ['IMPLEMENT', 30]]],
+    ];
+    for (const [what, events, phases] of rows)
+      await t.test(what, t => assert.deepEqual(phasesFor(t, events), [{ pr: '01 a', phases }]));
+  });
+
+  test('each slice-tdd commit subject names its phase', t => {
+    const SUBJECTS = [
+      ['acceptance tests for x', 'ACCEPT'], ['design for x', 'DESIGN'],
+      ['make room for x', 'MAKE ROOM'], ['make room skipped for x', 'MAKE ROOM'], ['no room needed for x', 'MAKE ROOM'], ['pin the page before x', 'MAKE ROOM'],
+      ['red for x', 'RED'], ['green 3 of 5 for x', 'GREEN'], ['green complete for x', 'GREEN'], ['amend — a test was wrong', 'GREEN'],
+      ['implement x', 'IMPLEMENT'], ['tidy — one helper', 'TIDY'], ['tidy for x', 'TIDY'], ['drop change-only tests for x', 'TIDY'],
+      ['start review of x', 'REVIEW'], ['review round 1 triaged for x', 'REVIEW'], ['review fix — a name', 'REVIEW'], ['lint fix — spacing', 'REVIEW'],
+      ['ship x', 'HAND BACK'], ['hand back x', 'HAND BACK'],
+    ];
+    const events = SUBJECTS.flatMap(([subject], i) => {
+      const branch = `feat/${String(i + 1).padStart(2, '0')}-s${i + 1}`;
+      return [started('10:00', branch), committed('10:07', branch, subject)];
+    });
+    assert.deepEqual(phasesFor(t, events),
+      SUBJECTS.map(([, phase], i) => ({ pr: `${String(i + 1).padStart(2, '0')} s${i + 1}`, phases: [[phase, 7]] })));
+  });
+
+  test("every commit subject slice-tdd's skill writes names a phase, or is one the report passes over", t => {
+    const PASSED_OVER = ['blocked — <reason>', 'update <test> for <slice-slug>'];
+    const skill = path.join(TOOL, '../../skills/slice-tdd');
+    const files = [path.join(skill, 'SKILL.md'), ...fs.readdirSync(path.join(skill, 'references')).map(f => path.join(skill, 'references', f))];
+    const templates = [...new Set(files.flatMap(f => [...fs.readFileSync(f, 'utf8').matchAll(/slice-tdd: ([^`"]+)["`]/g)].map(([, s]) => s.replace(/\s+/g, ' '))))];
+    assert.deepEqual(PASSED_OVER.filter(s => !templates.includes(s)), [], 'each passed-over subject is still one the skill writes');
+    const branchOf = i => `feat/${String(i + 1).padStart(2, '0')}-s${i + 1}`;
+    const events = templates.flatMap((s, i) => [started('10:00', branchOf(i)), committed('10:07', branchOf(i), s.replace(/<[^>]+>/g, 'x'))]);
+    const phased = phasesFor(t, events).map(({ phases }, i) => [templates[i], phases.length > 0]);
+    assert.deepEqual(phased, templates.map(s => [s, !PASSED_OVER.includes(s)]));
+  });
+
+  test("a feature's PRs are its own branches, NN-slug under the feature's name, in NN order", t => {
+    const events = [
+      started('09:00', 'feat/02-b'), committed('09:10', 'feat/02-b', 'acceptance tests for b'),
+      started('10:00', 'feat/01-a'), committed('10:20', 'feat/01-a', 'acceptance tests for a'),
+      started('10:00', 'feature/01-x'), committed('10:05', 'feature/01-x', 'acceptance tests for x'),
+      started('10:00', 'other/feat/01-y'), committed('10:05', 'other/feat/01-y', 'acceptance tests for y'),
+      started('10:00', 'feat/main'), committed('10:05', 'feat/main', 'acceptance tests for z'), started('10:00', 'main'), committed('10:05', 'main', 'acceptance tests for m'),
+    ];
+    assert.deepEqual(phasesFor(t, events), [{ pr: '01 a', phases: [['ACCEPT', 20]] }, { pr: '02 b', phases: [['ACCEPT', 10]] }]);
+    const dotted = [started('10:00', 'fxat/01-q'), committed('10:05', 'fxat/01-q', 'acceptance tests for q'), started('10:00', 'f.at/01-r'), committed('10:06', 'f.at/01-r', 'acceptance tests for r')];
+    assert.deepEqual(phasesFor(t, dotted, 'f.at'), [{ pr: '01 r', phases: [['ACCEPT', 6]] }], 'a dot in a feature name is a dot');
+  });
+
+  test("the report in one repo never shows another repo's features", t => {
+    const root = scratch(t), cmux = fakeCmux(root);
+    const feed = (dir, feature, slug) => {
+      assert.equal(hook({ hook_event_name: 'UserPromptSubmit', prompt: 'go', session_id: feature, cwd: dir }).status, 0);
+      git(dir, 'commit', '-q', '--allow-empty', '-m', `slice-tdd: acceptance tests for ${slug}`);
+      assert.equal(hook({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'git commit -qam x' }, session_id: feature, cwd: dir }).status, 0);
+    };
+    const a = repo(path.join(root, 'a'), 'alpha/01-one'), b = repo(path.join(root, 'b'), 'beta/01-two');
+    feed(a, 'alpha', 'one'); feed(b, 'beta', 'two');
+    const report = (dir, feature) => run(REPORT, [feature], { cwd: dir, more: { PATH: cmux.PATH } });
+
+    for (const [dir, mine, theirs, slug] of [[a, 'alpha', 'beta', 'one'], [b, 'beta', 'alpha', 'two']]) {
+      const r = report(dir, mine);
+      assert.equal(r.status, 0, r.stderr);
+      const out = path.join(dir, '.git/flow-log/report', mine);
+      assert.deepEqual(readData(out).prs.map(pr => `${pr.nn} ${pr.slug}`), [`01 ${slug}`]);
+      assert.ok(cmux.calls().includes(`browser open file://${out}/index.html`), `opened ${mine}'s page: ${cmux.calls()}`);
+      const other = report(dir, theirs);
+      assert.equal(other.status, 1, `${theirs} is not in ${mine}'s repo`);
+      assert.match(other.stderr, new RegExp(theirs));
+    }
+  });
+
+  test('the report says what is wrong instead of writing a page', async t => {
+    const root = scratch(t), bare = repo(path.join(root, 'nolog')), outside = path.join(root, 'outside');
+    fs.mkdirSync(outside);
+    const cases = [
+      ['no feature named', [], bare, /usage/i],
+      ['an option it does not know', ['feat', '--since', 'monday'], bare, /usage/i],
+      ['an option with no value', ['feat', '--log'], bare, /usage/i],
+      ['a repo with no log yet', ['feat'], bare, /flow-hook install/],
+      ['not in a repo, with no --log', ['feat', '--out', path.join(root, 'o1')], outside, /repo/],
+      ['not in a repo, with no --out', ['feat', '--log', FIXTURE], outside, /repo/],
+      ['a --log that is not there', ['feat', '--log', path.join(root, 'none.jsonl'), '--out', path.join(root, 'o3')], outside, /none\.jsonl/],
+      ['no events for the feature', ['nosuch', '--log', FIXTURE, '--out', path.join(root, 'o2')], outside, /nosuch/],
+    ];
+    for (const [what, args, cwd, says] of cases)
+      await t.test(what, () => {
+        const r = run(REPORT, args, { cwd, more: { GIT_CEILING_DIRECTORIES: root } });
+        assert.equal(r.status, 1);
+        assert.match(r.stderr, says);
+      });
+    assert.deepEqual(fs.readdirSync(root).sort(), ['nolog', 'outside'], 'no page was written anywhere');
+    assert.deepEqual(fs.readdirSync(outside), []);
+    assert.ok(!fs.existsSync(path.join(bare, '.git/flow-log')), 'nothing written into the repo');
+  });
+});
+
+describe('the page', () => {
+  function openPage(data) {
+    const elements = {};
+    const context = vm.createContext({ document: { title: '', querySelector: selector => elements[selector] ??= {} } });
+    context.window = { REPORT_DATA: data };
+    const html = fs.readFileSync(path.join(TOOL, 'flow-report.html'), 'utf8');
+    assert.match(html, /<script src="data\.js"><\/script>/, 'the page loads its data beside it');
+    for (const [, script] of html.matchAll(/<script>(.*?)<\/script>/gs)) vm.runInContext(script, context);
+    const shown = elements['#app'].innerHTML;
+    return { html: shown, text: shown.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' '), title: context.document.title };
+  }
+  const local = (hh, mm) => new Date(2026, 11, 14, hh, mm).toISOString();
+
+  test("the page shows the feature, its PRs in order, and each PR's phases with their minutes", () => {
+    const page = openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [
+      { nn: '01', slug: 'a', branch: 'feat/01-a', start: local(9, 5), phases: [
+        { phase: 'ACCEPT', start: local(9, 5), end: local(9, 30), ms: 25 * 60000 },
+        { phase: 'DESIGN', start: local(9, 30), end: local(9, 58), ms: 28 * 60000 + 59999 }] },
+      { nn: '02', slug: 'b', branch: 'feat/02-b', start: local(10, 0), phases: [
+        { phase: 'HAND BACK', start: local(10, 0), end: local(10, 0), ms: 0 }] },
+    ] });
+    assert.equal(page.title, 'feat');
+    assert.match(page.html, /<h1>feat<\/h1>/);
+    assert.deepEqual([...page.text.matchAll(/PR (\d+) · (\w+)/g)].map(([, nn, slug]) => `${nn} ${slug}`), ['01 a', '02 b']);
+    assert.match(page.text, /ACCEPT 25m Dec 14 09:05 → Dec 14 09:30 DESIGN 28m Dec 14 09:30 → Dec 14 09:58 .*HAND BACK 0m/);
+  });
+});
+
+describe('the hook', () => {
+  test("a session in a linked worktree appends its events to the main repo's log, and the worktree stays clean", t => {
+    const root = scratch(t), main = repo(path.join(root, 'main')), wt = path.join(root, 'wt');
+    git(main, 'worktree', 'add', '-q', wt, '-b', 'demo/01-first');
+    fs.writeFileSync(path.join(wt, 'b'), 'b\n'); git(wt, 'add', '.'); git(wt, 'commit', '-qm', 'slice-tdd: design for x');
+    const head = git(wt, 'rev-parse', 'HEAD');
+    const command = 'git commit -m "slice-tdd: design for x"';
+    for (const payload of [
+      { hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd: wt, prompt: 'build it', prompt_id: 'p1' },
+      { hook_event_name: 'PostToolUse', session_id: 's1', cwd: wt, tool_name: 'Bash', tool_input: { command }, tool_response: { stdout: 'ok' } },
+      { hook_event_name: 'Stop', session_id: 's1', cwd: wt },
+    ]) {
+      const r = hook(payload);
+      assert.deepEqual([r.status, r.stdout], [0, ''], r.stderr);
+    }
+    const lines = logOf(main);
+    for (const line of lines) assert.equal(new Date(line.t).toISOString(), line.t, 'each line has the hook\'s ISO time');
+    const branch = 'demo/01-first';
+    assert.deepEqual(lines.map(({ t, ...rest }) => rest), [
+      { v: 1, event: 'UserPromptSubmit', session: 's1', prompt_id: 'p1', branch, prompt: 'build it' },
+      { v: 1, event: 'PostToolUse', session: 's1', branch, tool: 'Bash', command, commits: [{ sha: head, subject: 'slice-tdd: design for x' }] },
+      { v: 1, event: 'Stop', session: 's1', branch },
+    ]);
+    assert.equal(git(wt, 'status', '--porcelain', '--ignored'), '');
+  });
+
+  test('each event line keeps what the report needs from its payload, trimmed', t => {
+    const root = scratch(t), dir = repo(path.join(root, 'r'), 'demo/01-first');
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'b');
+    const head = git(dir, 'rev-parse', 'HEAD');
+    const base = { session_id: 's', cwd: dir };
+    const cases = [
+      [{ hook_event_name: 'UserPromptSubmit', prompt: 'p'.repeat(4001) }, { prompt: 'p'.repeat(4000) }],
+      [{ hook_event_name: 'PreToolUse', tool_name: 'Skill', tool_input: { skill: 'slice-tdd', args: 'acceptance' } }, { tool: 'Skill', skill: 'slice-tdd' }],
+      [{ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { description: 'build 01', subagent_type: 'general-purpose', prompt: 'long' } },
+        { tool: 'Agent', description: 'build 01', subagent_type: 'general-purpose' }],
+      [{ hook_event_name: 'SubagentStart', agent_id: 'a1', agent_type: 'general-purpose' }, { agent_id: 'a1', agent_type: 'general-purpose' }],
+      [{ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: `ls ${'x'.repeat(300)}\nmore`, description: 'List files' }, tool_response: { stdout: 'big' } },
+        { tool: 'Bash', command: `ls ${'x'.repeat(197)}` }],
+      [{ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'git commit -qam x && node --test' }, error: 'red' },
+        { tool: 'Bash', command: 'git commit -qam x && node --test', failed: true, commits: [{ sha: head, subject: 'b' }] }],
+    ];
+    for (const [payload] of cases) assert.equal(hook({ ...base, ...payload }).status, 0);
+    assert.deepEqual(logOf(dir).map(({ t, ...rest }) => rest),
+      cases.map(([{ hook_event_name }, kept]) => ({ v: 1, event: hook_event_name, session: 's', branch: 'demo/01-first', ...kept })));
+  });
+
+  test('a commit command records every commit it made, and none from before a branch cut', t => {
+    const root = scratch(t), dir = repo(path.join(root, 'r'));
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'on main');
+    git(dir, 'checkout', '-qb', 'demo/01-first');
+    const command = 'git commit -qm one && git commit -qm two';
+    const commitOnce = () => hook({ hook_event_name: 'PostToolUse', session_id: 's', cwd: dir, tool_name: 'Bash', tool_input: { command } });
+    assert.equal(commitOnce().status, 0);
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'one'); const one = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'two'); const two = git(dir, 'rev-parse', 'HEAD');
+    assert.equal(commitOnce().status, 0);
+    assert.deepEqual(logOf(dir).map(line => line.commits), [undefined, [{ sha: one, subject: 'one' }, { sha: two, subject: 'two' }]]);
+  });
+
+  test('a commit command with no commit run to read still logs its line, without commits', t => {
+    const root = scratch(t), unborn = path.join(root, 'unborn'), expired = repo(path.join(root, 'expired'));
+    fs.mkdirSync(unborn); git(unborn, 'init', '-q', '-b', 'main');
+    git(expired, 'reflog', 'expire', '--expire=now', '--all');
+    for (const dir of [unborn, expired]) {
+      assert.equal(hook({ hook_event_name: 'PostToolUse', session_id: 's', cwd: dir, tool_name: 'Bash', tool_input: { command: 'git commit -qm x' } }).status, 0);
+      assert.deepEqual(logOf(dir).map(({ t, ...rest }) => rest), [{ v: 1, event: 'PostToolUse', session: 's', branch: 'main', tool: 'Bash', command: 'git commit -qm x' }], dir);
+    }
+  });
+
+  test('a detached HEAD logs an empty branch', t => {
+    const root = scratch(t), dir = repo(path.join(root, 'r'));
+    git(dir, 'checkout', '-q', '--detach');
+    assert.equal(hook({ hook_event_name: 'Stop', session_id: 's', cwd: dir }).status, 0);
+    assert.deepEqual(logOf(dir).map(({ t, ...rest }) => rest), [{ v: 1, event: 'Stop', session: 's', branch: '' }]);
+  });
+});
+
+describe('install', () => {
+  const SETTINGS = {
+    permissions: { allow: ['Bash(git status:*)'], deny: ['Read(./.env)'] },
+    hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: '/opt/guard.sh', timeout: 5 }] }], Notification: [{ hooks: [{ type: 'command', command: 'say ping' }] }] },
+    statusLine: { type: 'command', command: '~/.claude/statusline.sh' },
+  };
+  function home(t, settings) {
+    const dir = path.join(scratch(t), 'home'), file = path.join(dir, '.claude/settings.json');
+    fs.mkdirSync(settings === undefined ? dir : path.dirname(file), { recursive: true });
+    if (settings !== undefined) fs.writeFileSync(file, typeof settings === 'string' ? settings : JSON.stringify(settings, null, 2));
+    return { dir, file, install: () => run(HOOK, ['install'], { cwd: dir, more: { HOME: dir } }), read: () => JSON.parse(fs.readFileSync(file, 'utf8')) };
+  }
+
+  test('install adds the flow hook to the user settings and keeps everything already there', t => {
+    const h = home(t, SETTINGS);
+    const r = h.install();
+    assert.equal(r.status, 0, r.stderr);
+    const settings = h.read();
+    assertFlowHookAdded(settings);
+    assert.deepEqual({ ...settings, hooks: undefined }, { ...SETTINGS, hooks: undefined });
+    assert.deepEqual(settings.hooks.Notification, SETTINGS.hooks.Notification);
+    assert.deepEqual(settings.hooks.PreToolUse, [...SETTINGS.hooks.PreToolUse, { matcher: 'Agent|Task|Skill', hooks: [FLOW_HANDLER] }]);
+  });
+
+  test('installing again changes nothing, and does not rewrite the file', t => {
+    const h = home(t, SETTINGS);
+    assert.equal(h.install().status, 0);
+    const before = fs.readFileSync(h.file, 'utf8'), inode = fs.statSync(h.file).ino;
+    assert.equal(h.install().status, 0);
+    assert.deepEqual([fs.readFileSync(h.file, 'utf8'), fs.statSync(h.file).ino], [before, inode]);
+  });
+
+  test('install from a moved clone points the existing flow-hook handlers at the new path', t => {
+    const old = '/old/clone/docs/flow-report/flow-hook';
+    const settings = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'notify-send done' }, { type: 'command', command: old, timeout: 5 }] }] } };
+    const h = home(t, settings);
+    assert.equal(h.install().status, 0);
+    assert.deepEqual(h.read().hooks.Stop, [{ hooks: [{ type: 'command', command: 'notify-send done' }, FLOW_HANDLER] }]);
+  });
+
+  test('install creates the settings file, and ~/.claude, when there is none', t => {
+    const h = home(t);
+    assert.equal(h.install().status, 0);
+    assertFlowHookAdded(h.read());
+  });
+
+  test('install leaves a settings file it cannot parse untouched, and says why', async t => {
+    for (const text of ['{ "permissions": ', '[]'])
+      await t.test(text, t => {
+        const h = home(t, text);
+        const r = h.install();
+        assert.equal(r.status, 1);
+        assert.match(r.stderr, /settings\.json/);
+        assert.equal(fs.readFileSync(h.file, 'utf8'), text);
+      });
+  });
+
+  test('install writes through a symlinked settings file, leaving the link', t => {
+    const h = home(t);
+    const target = path.join(h.dir, 'dotfiles/settings.json');
+    fs.mkdirSync(path.dirname(target));
+    fs.mkdirSync(path.dirname(h.file));
+    fs.writeFileSync(target, JSON.stringify(SETTINGS));
+    fs.symlinkSync(target, h.file);
+    assert.equal(h.install().status, 0);
+    assert.ok(fs.lstatSync(h.file).isSymbolicLink());
+    const settings = JSON.parse(fs.readFileSync(target, 'utf8'));
+    assertFlowHookAdded(settings);
+    assert.deepEqual(settings.permissions, SETTINGS.permissions);
+  });
+});
+
+describe("the repo's installer", () => {
+  const INSTALLER = path.join(TOOL, '../../install-claude.sh');
+  for (const { name, args, linksSkills, installsHook } of [
+    { name: 'a full install installs the flow hook', args: [], linksSkills: true, installsHook: true },
+    { name: 'naming skills leaves the flow hook out', args: ['grill-me'], linksSkills: true, installsHook: false },
+    { name: 'naming skills with --flow-hook installs it', args: ['--flow-hook', 'grill-me'], linksSkills: true, installsHook: true },
+    { name: '--flow-hook alone installs only the hook', args: ['--flow-hook'], linksSkills: false, installsHook: true },
+  ]) {
+    test(name, t => {
+      const root = scratch(t), home = path.join(root, 'home'), skills = path.join(root, 'skills');
+      fs.mkdirSync(home);
+      const r = run(INSTALLER, ['--target', skills, ...args], { cwd: root, more: { HOME: home } });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(fs.existsSync(path.join(skills, 'grill-me')), linksSkills);
+      const settings = path.join(home, '.claude/settings.json');
+      if (installsHook) assertFlowHookAdded(JSON.parse(fs.readFileSync(settings, 'utf8')));
+      else assert.equal(fs.existsSync(settings), false);
+    });
+  }
+  test('a full install over a settings file it cannot parse links every skill, leaves the file, says so, and exits 0', t => {
+    const root = scratch(t), home = path.join(root, 'home'), skills = path.join(root, 'skills');
+    const settings = path.join(home, '.claude/settings.json');
+    fs.mkdirSync(path.dirname(settings), { recursive: true });
+    fs.writeFileSync(settings, '{ not json');
+    const r = run(INSTALLER, ['--target', skills], { cwd: root, more: { HOME: home } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(fs.existsSync(path.join(skills, 'grill-me')), true);
+    assert.equal(fs.readFileSync(settings, 'utf8'), '{ not json');
+    assert.match(r.stdout, /skip {2}flow hook/);
+  });
+});
