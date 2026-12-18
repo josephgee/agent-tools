@@ -20,7 +20,7 @@ const PHASE_END_SUBJECTS = [
 
 function report({ feature, log, out }) {
   const common = !log || !out ? gitCommonDir() : null;
-  const events = withoutRecordedAgain(readLog(logToRead(log, common)));
+  const events = eachCommitOnceOnItsBranch(readLog(logToRead(log, common)));
   const prs = prsOf(feature, events);
   if (!prs.length) fail(`no events for ${feature} in the log`);
   const dir = out ?? path.join(common, 'flow-log/report', feature);
@@ -63,12 +63,15 @@ function readLog({ file, missing }) {
   return text.split('\n').filter(Boolean).map(line => JSON.parse(line)).sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
 }
 
-function withoutRecordedAgain(events) {
+function eachCommitOnceOnItsBranch(events) {
   const recorded = new Set();
-  return events.map(event => {
+  return events.flatMap(event => {
     const commits = (event.commits ?? []).filter(({ sha }) => !recorded.has(sha));
     for (const { sha } of commits) recorded.add(sha);
-    return { ...event, commits };
+    const ownerOf = commit => commit.branch ?? event.branch;
+    const madeElsewhere = groupBy(commits.filter(c => ownerOf(c) !== event.branch), ownerOf);
+    const moved = [...madeElsewhere].map(([branch, theirs]) => ({ ...event, branch, commits: theirs }));
+    return [{ ...event, commits: commits.filter(c => ownerOf(c) === event.branch) }, ...moved];
   });
 }
 
@@ -76,10 +79,21 @@ function prsOf(feature, events) {
   const prBranch = new RegExp(`^${feature.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(\\d+)-(.+)$`);
   return [...groupBy(events.filter(e => prBranch.test(e.branch)), e => e.branch)].map(([branch, prEvents]) => {
     const [, nn, slug] = prBranch.exec(branch);
-    const sessions = new Set(prEvents.map(e => e.session));
-    const waits = userWaits(events.filter(e => sessions.has(e.session)));
-    return { nn, slug, branch, start: prEvents[0].t, phases: phasesOf(prEvents, waits) };
+    return { nn, slug, branch, start: prEvents[0].t, ...timesOf(branch, prEvents, events) };
   }).sort((a, b) => Number(a.nn) - Number(b.nn));
+}
+
+function timesOf(branch, prEvents, events) {
+  const sessions = new Set(prEvents.map(e => e.session));
+  const sessionEvents = events.filter(e => sessions.has(e.session));
+  const main = mainTurns(sessionEvents);
+  const waits = userWaits(sessionEvents, main);
+  const commits = prEvents.flatMap(({ t, commits }) => commits.map(commit => ({ ...commit, t })));
+  const phases = phasesOf(prEvents, waits);
+  const squash = commits.find(commit => isSquash(commit, phases.at(-1)?.end));
+  const pr = { branch, prEvents, events, commits, waits, turns: main.turns, squash };
+  if (isByHand(pr)) return { byHand: true, phases: [], steps: [] };
+  return { phases, steps: loopStepsOf(pr, phases) };
 }
 
 function groupBy(items, keyOf) {
@@ -88,15 +102,20 @@ function groupBy(items, keyOf) {
   return groups;
 }
 
-function userWaits(events) {
+function userWaits(events, { waits, turns }) {
+  const working = [...subagentSpans(events, Date.parse(events[events.length - 1].t)), ...turns.map(({ from, to }) => [from, to])];
+  return merged(waits.flatMap(wait => without(wait, working)));
+}
+
+function mainTurns(events) {
   const endOfEvents = Date.parse(events[events.length - 1].t);
-  const waits = [], working = subagentSpans(events, endOfEvents);
+  const waits = [], turns = [];
   for (const sessionEvents of groupBy(events.filter(e => e.agent_id === undefined), e => e.session).values()) {
     const session = waitsAndTurnsOf(sessionEvents, endOfEvents);
     waits.push(...session.waits);
-    working.push(...session.turns);
+    turns.push(...session.turns);
   }
-  return merged(waits.flatMap(wait => without(wait, working)));
+  return { waits, turns };
 }
 
 function subagentSpans(events, endOfEvents) {
@@ -112,20 +131,20 @@ function subagentSpans(events, endOfEvents) {
 
 function waitsAndTurnsOf(sessionEvents, endOfEvents) {
   const waits = [], turns = [];
-  let turnStart = null, stoppedAt = null;
-  for (const { event, t } of sessionEvents) {
+  let turn = null, stoppedAt = null;
+  for (const { event, t, branch } of sessionEvents) {
     if (event === 'Stop') stoppedAt = Date.parse(t);
     if (event !== 'UserPromptSubmit') continue;
     if (stoppedAt === null) {
-      turnStart ??= Date.parse(t);
+      turn ??= { from: Date.parse(t), branch };
       continue;
     }
     waits.push([stoppedAt, Date.parse(t)]);
-    if (turnStart !== null) turns.push([turnStart, stoppedAt]);
-    turnStart = Date.parse(t);
+    if (turn !== null) turns.push({ ...turn, to: stoppedAt });
+    turn = { from: Date.parse(t), branch };
     stoppedAt = null;
   }
-  if (turnStart !== null) turns.push([turnStart, stoppedAt ?? endOfEvents]);
+  if (turn !== null) turns.push({ ...turn, to: stoppedAt ?? endOfEvents });
   return { waits, turns };
 }
 
@@ -165,10 +184,78 @@ function phasesOf(prEvents, waits) {
   }
   const reached = PHASE_END_SUBJECTS.map(([phase], rank) => ({ phase, ...ends[rank] })).filter(({ end }) => end !== undefined);
   return reached.map(({ phase, end, commitsThrough }, i) => {
-    const before = reached[i - 1], start = before?.end ?? prEvents[0].t;
-    const waitedMs = overlapMs(waits, Date.parse(start), Date.parse(end));
-    return { phase, start, end, ms: Date.parse(end) - Date.parse(start) - waitedMs, waitedMs, commits: commitsThrough - (before?.commitsThrough ?? 0) };
+    const before = reached[i - 1];
+    return { phase, ...spanOf(Date.parse(before?.end ?? prEvents[0].t), Date.parse(end), waits), commits: commitsThrough - (before?.commitsThrough ?? 0) };
   });
+}
+
+function spanOf(from, to, waits) {
+  const waitedMs = overlapMs(waits, from, to);
+  return { start: new Date(from).toISOString(), end: new Date(to).toISOString(), ms: to - from - waitedMs, waitedMs };
+}
+
+function isSquash({ reset, t }, buildEnd) {
+  const ontoBranch = reset !== undefined && !/^HEAD|^[0-9a-f]{7,40}$/.test(reset);
+  return ontoBranch && (buildEnd === undefined || Date.parse(t) >= Date.parse(buildEnd));
+}
+
+function isByHand({ prEvents, commits, squash, turns }) {
+  const called = skill => prEvents.some(e => new RegExp(`(^|:)${skill}$`).test(e.skill ?? ''));
+  if (called('navigator')) return true;
+  if (called('slice-tdd') || commits.some(c => rankOf(c.subject) >= 0) || !squash) return false;
+  const [firstAt, squashAt] = [Date.parse(commits[0].t), Date.parse(squash.t)];
+  return turns.some(({ from, to }) => from <= firstAt && squashAt <= to);
+}
+
+function loopStepsOf(pr, phases) {
+  const { prEvents, commits, squash, waits } = pr;
+  const squashAt = squash && Date.parse(squash.t);
+  const buildEndIso = phases.at(-1)?.end ?? commits.filter(c => !squash || Date.parse(c.t) < squashAt).at(-1)?.t;
+  if (buildEndIso === undefined) return [];
+  const buildEnd = Date.parse(buildEndIso);
+  const steps = [{ step: 'build', ...spanOf(Date.parse(prEvents[0].t), buildEnd, waits) }];
+  if (!squash) return steps;
+  steps.push({ step: 'boundary', ...spanOf(buildEnd, squashAt, waits) });
+  const publish = publishOf(pr);
+  const rounds = reviewRoundsOf(pr, publish);
+  let reviewFixes;
+  if (rounds.length) {
+    const heldSoFromSquash = !publish;
+    reviewFixes = spanOf(heldSoFromSquash ? squashAt : rounds[0].from, rounds.at(-1).to, waits);
+    steps.push({ step: 'review fixes', ...reviewFixes, rounds: rounds.length });
+  }
+  if (publish) {
+    const { start, end, ms, waitedMs } = spanOf(squashAt, Date.parse(publish.t), waits);
+    const less = reviewFixes ?? { ms: 0, waitedMs: 0 };
+    steps.push({ step: 'publish', start, end, ms: ms - less.ms, waitedMs: waitedMs - less.waitedMs });
+  }
+  return steps;
+}
+
+function publishOf({ branch, squash, events }) {
+  const after = events.filter(e => e.acts && Date.parse(e.t) > Date.parse(squash.t));
+  const opensPr = (act, e) => {
+    if (!/^gh\s+pr\s+create\b/.test(act)) return false;
+    const head = /--head\s+(\S+)/.exec(act)?.[1];
+    return head === undefined ? e.branch === branch : head === branch;
+  };
+  const pushes = (act, e) => {
+    const words = /^git\b.*?\bpush\b(.*)$/.exec(act)?.[1].split(/\s+/).filter(w => w && !w.startsWith('-') && !/[<>&]/.test(w));
+    if (!words) return false;
+    const refspecs = words.slice(1);
+    return refspecs.length === 0 ? e.branch === branch : refspecs.includes(branch);
+  };
+  return after.find(e => e.acts.some(act => opensPr(act, e))) ?? after.find(e => e.acts.some(act => pushes(act, e)));
+}
+
+function reviewRoundsOf({ branch, squash, commits, turns }, publish) {
+  const approval = publish
+    ? turns.filter(({ from }) => from <= Date.parse(publish.t)).at(-1)
+    : turns.filter(turn => turn.branch === branch).at(-1);
+  const commitsIn = ({ from, to }) => commits.some(({ t }) => Date.parse(t) > from && Date.parse(t) <= to);
+  const beforeApproval = turn => !approval || turn.from < approval.from;
+  return turns.filter(turn => turn.from > Date.parse(squash.t) && beforeApproval(turn) && commitsIn(turn))
+    .sort((p, q) => p.from - q.from);
 }
 
 function rankOf(subject) {

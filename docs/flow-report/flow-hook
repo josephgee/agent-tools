@@ -32,8 +32,9 @@ function eventLine(payload) {
     prompt: typeof payload.prompt === 'string' ? payload.prompt.slice(0, 4000) : undefined,
     tool, command: command?.split('\n')[0].slice(0, 200), skill: input.skill,
     description: tool === 'Bash' ? undefined : input.description, subagent_type: input.subagent_type,
+    acts: tool === 'Bash' && command !== undefined ? actsOf(command) : undefined,
     failed: payload.hook_event_name === 'PostToolUseFailure' || undefined,
-    commits: tool === 'Bash' && command?.includes('commit') ? latestCommitRun(payload.cwd) : undefined,
+    commits: tool === 'Bash' && command?.includes('commit') ? latestCommitRunWithResetAndBranch(payload.cwd) : undefined,
   };
 }
 
@@ -41,15 +42,28 @@ function currentBranch(cwd) {
   try { return git(cwd, 'symbolic-ref', '--short', '-q', 'HEAD'); } catch { return ''; }
 }
 
-function latestCommitRun(cwd) {
+function actsOf(command) {
+  const acts = command.split(/\n|&&|\|\||;|\|/).map(segment => segment.trim())
+    .filter(segment => /^(git\s+(-C\s+\S+\s+)?push|gh\s+pr\s+create)\b/.test(segment)).map(act => act.slice(0, 200));
+  return acts.length ? acts : undefined;
+}
+
+function latestCommitRunWithResetAndBranch(cwd) {
   let reflog;
   try { reflog = git(cwd, 'log', '-g', '-n', '10', '--format=%H%x1f%gs%x1f%s'); } catch { return undefined; }
+  const entries = reflog.split('\n').map(entry => entry.split('\x1f'));
+  const checkoutFrom = entry => /^checkout: moving from (\S+) to /.exec(entry?.[1] ?? '')?.[1];
+  let i = 0, movedFrom;
+  while (checkoutFrom(entries[i]) !== undefined) movedFrom = checkoutFrom(entries[i++]);
   const commits = [];
-  for (const entry of reflog.split('\n')) {
-    const [sha, action, subject] = entry.split('\x1f');
-    if (!action?.startsWith('commit')) break;
-    commits.unshift({ sha, subject });
+  for (; entries[i]?.[1]?.startsWith('commit'); i++) {
+    const [sha, , subject] = entries[i];
+    commits.unshift({ sha, subject, ...movedFrom && { branch: movedFrom } });
   }
+  const reset = /^reset: moving to (.+)$/.exec(entries[i]?.[1] ?? '')?.[1];
+  const committedBeforeTheCut = movedFrom !== undefined && reset === undefined;
+  if (committedBeforeTheCut) return undefined;
+  if (reset !== undefined && commits.length) commits[0].reset = reset;
   return commits.length ? commits : undefined;
 }
 
