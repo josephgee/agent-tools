@@ -204,3 +204,8 @@ Prefer hard when the fallback would have to restate the dependency's content —
 copy is drift waiting to happen, and it is why these two were converted. Since the installer
 links the dep alongside the skill, the absent case only arises from a hand-copy, which a
 hard dependency declares broken by design.
+
+## License
+
+[PolyForm Shield 1.0.0](LICENSE): source-available, not open source. Free to use, including at
+work and to build your own products. Don't sell, host or offer it as a competing product.
