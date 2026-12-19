@@ -11,7 +11,8 @@ const TOOL = path.dirname(fileURLToPath(import.meta.url));
 const HOOK = path.join(TOOL, 'flow-hook'), REPORT = path.join(TOOL, 'flow-report');
 const FIXTURE = path.join(TOOL, 'fixtures/flow-view-pr-link.events.jsonl');
 const SPEC_PLAN_FIXTURE = path.join(TOOL, 'fixtures/flow-observability-spec-plan.events.jsonl');
-const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+const NO_REAL_JUDGE = path.join(os.tmpdir(), 'flow-report-tests-never-run-the-real-judge');
+const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', FLOW_REPORT_JUDGE: NO_REAL_JUDGE };
 
 function scratch(t) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'flow-report-')));
@@ -69,11 +70,23 @@ function openPage(data) {
 
 const PR_LINK = ['01 slice-link', '02 link-refresh', '03 no-pr-label', '04 unreachable-message', '05 closed-mark', '06 scroll-to-card', '07 not-started-status'];
 
-function reportOnFixture(t) {
-  const root = scratch(t), out = path.join(root, 'out'), cmux = fakeCmux(root);
-  const r = run(REPORT, ['flow-view-pr-link', '--log', FIXTURE, '--out', out], { cwd: root, more: { PATH: cmux.PATH, GIT_CEILING_DIRECTORIES: root } });
+const runReport = (args, { cwd, ceiling = cwd, tool = REPORT, more = {} }) => run(tool, args, { cwd, more: { GIT_CEILING_DIRECTORIES: ceiling, ...more } });
+function reportOn(root, log, feature, { tool, more } = {}) {
+  const out = path.join(root, 'out');
+  const r = runReport([feature, '--log', log, '--out', out], { cwd: root, tool, more });
   assert.equal(r.status, 0, r.stderr);
-  return { out, stdout: r.stdout, cmux };
+  return { out, data: readData(out), stdout: r.stdout, stderr: r.stderr };
+}
+function reportIn(root, events, feature, options) {
+  const log = path.join(root, 'events.jsonl');
+  fs.writeFileSync(log, events.map(e => JSON.stringify(e)).join('\n') + '\n');
+  return reportOn(root, log, feature, options);
+}
+
+function reportOnFixture(t) {
+  const root = scratch(t), cmux = fakeCmux(root);
+  const { out, stdout } = reportOn(root, FIXTURE, 'flow-view-pr-link', { more: { PATH: cmux.PATH } });
+  return { out, stdout, cmux };
 }
 
 describe('the report', () => {
@@ -128,13 +141,7 @@ describe('the report', () => {
     tool: 'Bash', command: 'git commit -qam x', commits: [{ sha, subject: `slice-tdd: ${subject}` }] });
   const plainCommit = (when, branch, subject) => ({ ...committed(when, branch, 'x'), commits: [{ sha: `${branch}@${when}`, subject }] });
 
-  function reportFor(t, events, feature = 'feat') {
-    const root = scratch(t), log = path.join(root, 'events.jsonl'), out = path.join(root, 'out');
-    fs.writeFileSync(log, events.map(e => JSON.stringify(e)).join('\n') + '\n');
-    const r = run(REPORT, [feature, '--log', log, '--out', out], { cwd: root, more: { GIT_CEILING_DIRECTORIES: root } });
-    assert.equal(r.status, 0, r.stderr);
-    return readData(out);
-  }
+  const reportFor = (t, events, feature = 'feat') => reportIn(scratch(t), events, feature).data;
   const phasesFor = (t, events, feature) =>
     reportFor(t, events, feature).prs.map(pr => ({ pr: `${pr.nn} ${pr.slug}`, phases: pr.phases.map(p => [p.phase, minutes(p)]) }));
 
@@ -517,10 +524,7 @@ describe('the report', () => {
   });
 
   test('on the real feature, the spec and plan steps appear with times from the log', t => {
-    const root = scratch(t), out = path.join(root, 'out');
-    const r = run(REPORT, ['flow-observability', '--log', SPEC_PLAN_FIXTURE, '--out', out], { cwd: root, more: { GIT_CEILING_DIRECTORIES: root } });
-    assert.equal(r.status, 0, r.stderr);
-    const data = readData(out);
+    const { data } = reportOn(scratch(t), SPEC_PLAN_FIXTURE, 'flow-observability');
     const COUNTED_FROM_TRANSCRIPT = [
       { step: 'spec', start: '2026-12-17T21:58:10.895Z', end: '2026-12-17T22:20:06.291Z', ms: 253862, waitedMs: 1061534 },
       { step: 'plan', start: '2026-12-17T22:20:32.521Z', end: '2026-12-17T23:14:44.595Z', ms: 533988, waitedMs: 2718086 }];
@@ -576,6 +580,283 @@ describe('the report', () => {
       await t.test(what, t => assert.deepEqual(specPlanSteps(t, events), steps));
   });
 
+  const said = (when, branch, prompt, session = 's') => ({ ...prompted(when, branch, session), prompt });
+  const CALLS_FILE = 'judge-calls', KINDS_FILE = 'judge-kinds.json';
+  function writeJudge(dir, answer) {
+    const file = path.join(dir, 'judge');
+    fs.writeFileSync(file, `#!/usr/bin/env node
+const fs = require('node:fs'), path = require('node:path');
+const here = ${JSON.stringify(dir)}, input = fs.readFileSync(0, 'utf8');
+fs.appendFileSync(path.join(here, '${CALLS_FILE}'), input.trim() + '\\n');
+${answer}
+`);
+    fs.chmodSync(file, 0o755);
+    return file;
+  }
+  const ANSWER_BY_KINDS = `const { prompts } = JSON.parse(input), { kinds, omit } = JSON.parse(fs.readFileSync(path.join(here, '${KINDS_FILE}'), 'utf8'));
+process.stdout.write(JSON.stringify({ verdicts: prompts.filter(p => !omit.includes(p.text)).map(p => ({ id: p.id, kind: kinds[p.text] ?? 'none' })) }));`;
+  const failWith = stderr => `process.stderr.write(${JSON.stringify(stderr)}); process.exit(1);`;
+  function workingJudge(dir, kinds = {}, { omit = [] } = {}) {
+    fs.writeFileSync(path.join(dir, KINDS_FILE), JSON.stringify({ kinds, omit }));
+    return writeJudge(dir, ANSWER_BY_KINDS);
+  }
+  const failingJudge = (dir, stderr = 'judge broke\nand more\n') => writeJudge(dir, failWith(stderr));
+  const rawJudge = (dir, stdout) => writeJudge(dir, `process.stdout.write(${JSON.stringify(stdout)});`);
+  function judgeFailingOnCall(dir, call, kinds) {
+    workingJudge(dir, kinds);
+    return writeJudge(dir, `if (fs.readFileSync(path.join(here, '${CALLS_FILE}'), 'utf8').trim().split('\\n').length === ${call}) { ${failWith('judge broke\n')} }
+${ANSWER_BY_KINDS}`);
+  }
+  const changedBytes = judge => { fs.appendFileSync(judge, '// a changed judge\n'); return judge; };
+  const judgeCalls = dir => {
+    try { return fs.readFileSync(path.join(dir, CALLS_FILE), 'utf8').trim().split('\n').map(line => JSON.parse(line).prompts); } catch { return []; }
+  };
+  const forgetCalls = dir => fs.rmSync(path.join(dir, CALLS_FILE), { force: true });
+  const judgedTexts = dir => judgeCalls(dir).flat().map(p => [p.step, p.text]);
+  const judgedReport = (root, events, judge, feature = 'demo') => reportIn(root, events, feature, { more: { FLOW_REPORT_JUDGE: judge } });
+  const stepsOf = data => [
+    ...(data.featureSteps ?? []).map(s => [s.step, s]),
+    ...data.prs.flatMap(pr => [...pr.phases.map(p => [p.phase, p]), ...(pr.steps ?? []).map(s => [s.step, s])])];
+  const listed = data => stepsOf(data).flatMap(([name, s]) => (s.interventions ?? []).map(i => [name, i.kind, i.text]));
+  const unjudged = data => stepsOf(data).filter(([, s]) => s.unjudged !== undefined).map(([name, s]) => [name, s.unjudged]);
+  const cacheIn = root => path.join(root, 'verdicts.jsonl');
+  const CLI = 'test it through the CLI, not the function';
+
+  test('a step lists each intervention with what the user said', t => {
+    const root = scratch(t), judge = workingJudge(root, { [CLI]: 'correction' });
+    const { data } = judgedReport(root, [...DEMO_BUILD, stopped('10:14', DEMO), said('10:15', DEMO, CLI)], judge);
+    const design = data.prs[0].phases.find(p => p.phase === 'DESIGN');
+    assert.deepEqual(design.interventions, [{ kind: 'correction', text: CLI, t: at('10:15') }]);
+    assert.match(openPage(data).text, new RegExp(`DESIGN \\d+m 1 commit [^']*? 1 intervention 1 correction: '${CLI}' RED `));
+  });
+
+  test('each step shows its intervention count', t => {
+    const [NAME, LAST] = ['keep the old name', 'the timezone column goes last'];
+    const root = scratch(t), judge = workingJudge(root, { [CLI]: 'correction', [NAME]: 'correction', [LAST]: 'correction' });
+    const { data } = judgedReport(root, [...DEMO_BUILD, said('10:15', DEMO, CLI), said('10:41', DEMO, NAME), said('10:43', DEMO, LAST)], judge);
+    assert.deepEqual(listed(data), [['DESIGN', 'correction', CLI], ['TIDY', 'correction', NAME], ['TIDY', 'correction', LAST]]);
+    const { text } = openPage(data);
+    assert.match(text, new RegExp(`TIDY \\d+m [^']*? 2 interventions 2 corrections: '${NAME}'; '${LAST}' REVIEW `));
+    assert.match(text, /DESIGN \d+m [^']*? 1 intervention 1 correction: /);
+    assert.deepEqual([...text.matchAll(/(\d+) interventions?\b/g)].map(([, n]) => n), ['1', '2'], 'the other steps show no count, not 0');
+  });
+
+  test('an answer to a gate question as asked is not an intervention', t => {
+    const root = scratch(t), judge = workingJudge(root);
+    const { data } = judgedReport(root, [...DEMO_BUILD, stopped('10:14', DEMO), said('10:15', DEMO, 'approved'),
+      said('11:20', DEMO, 'publish'), published('11:22', DEMO), stopped('11:23', DEMO)], judge);
+    assert.deepEqual(judgedTexts(root), [['slice-tdd · DESIGN', 'approved'], ['slice-loop · publish', 'publish']]);
+    assert.deepEqual(listed(data), []);
+    const { text } = openPage(data);
+    assert.doesNotMatch(text, /approved/);
+    assert.doesNotMatch(text, /\d+ interventions?\b/);
+  });
+
+  test("a message that isn't the user's is never judged", async t => {
+    const rows = [
+      ['a task notification', said('10:35', DEMO, '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>'), false],
+      ['a peer message', said('10:35', DEMO, '<agent-message from="fork">done</agent-message>'), false],
+      ['a peer message under its lead-in line', said('10:35', DEMO, 'Another Claude session sent a message:\n<agent-message from="fork">done</agent-message>'), false],
+      ['a harness tag after leading whitespace', said('10:35', DEMO, '  \n<system-reminder>x</system-reminder>'), false],
+      ['a slash command', said('10:35', DEMO, '/slice-tdd carry on'), false],
+      ['a namespaced slash command alone', said('10:35', DEMO, '/agent-tools:slice-loop'), false],
+      ["a subagent's prompt", { ...said('10:35', DEMO, 'fix the test'), agent_id: 'a1' }, false],
+      ['a blank prompt', said('10:35', DEMO, ' \n '), false],
+      ['a path the user typed', said('10:35', DEMO, '/tmp/x is wrong'), true],
+      ['an HTML tag the user typed', said('10:35', DEMO, '<details> should stay closed'), true],
+    ];
+    for (const [what, event, judged] of rows)
+      await t.test(what, t => {
+        const root = scratch(t), judge = workingJudge(root, { [event.prompt]: 'correction' });
+        const { data } = judgedReport(root, [...DEMO_BUILD, event], judge);
+        assert.deepEqual(judgedTexts(root), judged ? [['slice-tdd · GREEN', event.prompt]] : []);
+        assert.deepEqual(listed(data), judged ? [['GREEN', 'correction', event.prompt]] : []);
+      });
+  });
+
+  test('a log with no prompt text asks the judge nothing and writes no verdicts', async t => {
+    for (const [feature, fixture] of [['flow-view-pr-link', FIXTURE], ['flow-observability', SPEC_PLAN_FIXTURE]])
+      await t.test(feature, t => {
+        const root = scratch(t), judge = workingJudge(root);
+        judgedReport(root, fs.readFileSync(fixture, 'utf8').trim().split('\n').map(line => JSON.parse(line)), judge, feature);
+        assert.deepEqual(judgeCalls(root), []);
+        assert.ok(!fs.existsSync(cacheIn(root)), 'no verdicts file beside the log');
+      });
+  });
+
+  test("the judge sees each prompt's step and the user's previous prompt in that session", t => {
+    const root = scratch(t), judge = workingJudge(root);
+    judgedReport(root, [...DEMO_BUILD, said('10:15', DEMO, 'first'), said('10:16', DEMO, 'from another session', 'o'),
+      said('10:35', DEMO, '/slice-tdd go'), said('10:36', DEMO, 'second')], judge);
+    const asked = judgeCalls(root).flat();
+    assert.deepEqual(asked.map(({ id, ...shown }) => shown), [
+      { step: 'slice-tdd · DESIGN', text: 'first', previous: '' },
+      { step: 'slice-tdd · DESIGN', text: 'from another session', previous: '' },
+      { step: 'slice-tdd · GREEN', text: 'second', previous: 'first' }]);
+    assert.equal(new Set(asked.map(p => p.id)).size, 3, 'each prompt has its own id');
+  });
+
+  test('a prompt is placed in the smallest step containing it', async t => {
+    const S = 'one';
+    const rows = [
+      ['a phase, not build, holds a prompt made in it; another session\'s at that time is in no PR step', [
+        ...DEMO_BUILD, said('10:15', DEMO, 'in design'), said('10:15', 'main', 'elsewhere', 'other')],
+        [['slice-tdd · DESIGN', 'in design']], [['DESIGN', 'correction', 'in design']]],
+      ["a prompt at a phase's last commit is the next phase's", [...DEMO_BUILD, said('10:20', DEMO, 'at the edge')],
+        [['slice-tdd · RED', 'at the edge']], [['RED', 'correction', 'at the edge']]],
+      ['a prompt between build and the squash is the boundary\'s', [...DEMO_BUILD, said('11:03', DEMO, 'squash it')],
+        [['slice-loop · boundary', 'squash it']], [['boundary', 'correction', 'squash it']]],
+      ['a prompt in a review-fix round is review fixes\', not publish\'s', [
+        ...DEMO_BUILD, prompted('11:20', DEMO), plainCommit('11:35', DEMO, 'X works, fixed.'), stopped('11:40', DEMO),
+        said('12:00', DEMO, 'redo the fix'), plainCommit('12:08', DEMO, 'X works, fixed again.'), stopped('12:11', DEMO),
+        prompted('12:30', DEMO), published('12:32', DEMO), stopped('12:33', DEMO)],
+        [['slice-loop · review fixes', 'redo the fix']], [['review fixes', 'correction', 'redo the fix']]],
+      ['spec and plan prompts are placed by run; one between the runs is in neither', [
+        invoked(onDay13('09:00'), 'feature-spec', S), named(onDay13('09:05'), ['spec-demo.md'], S), stopped(onDay13('09:20'), 'main', S),
+        said(onDay13('09:50'), 'main', 'spec wording', S), stopped(onDay13('10:00'), 'main', S),
+        said(onDay13('10:20'), 'main', 'between runs', S),
+        invoked(onDay13('10:30'), 'slice-plan', S), named(onDay13('10:35'), ['slices-demo.md'], S), said(onDay13('10:40'), 'main', 'plan wording', S),
+        stopped(onDay13('10:50'), 'main', S), invoked(onDay13('11:00'), 'slice-loop', S), stopped(onDay13('11:05'), 'main', S)],
+        [['feature-spec', 'spec wording'], ['slice-plan', 'plan wording']], [['spec', 'correction', 'spec wording'], ['plan', 'correction', 'plan wording']]],
+    ];
+    for (const [what, events, asked, shown] of rows)
+      await t.test(what, t => {
+        const root = scratch(t), judge = workingJudge(root, Object.fromEntries(asked.map(([, text]) => [text, 'correction'])));
+        const { data } = judgedReport(root, events, judge);
+        assert.deepEqual(judgedTexts(root), asked);
+        assert.deepEqual(listed(data), shown);
+      });
+  });
+
+  test('a rerun reuses earlier verdicts instead of judging again', t => {
+    const root = scratch(t), judge = workingJudge(root, { [CLI]: 'correction' });
+    const events = [...DEMO_BUILD, said('10:15', DEMO, CLI), said('10:35', DEMO, 'carry on')];
+    const first = judgedReport(root, events, judge);
+    assert.equal(judgeCalls(root).length, 1);
+    forgetCalls(root);
+    const second = judgedReport(root, events, judge);
+    assert.deepEqual(judgeCalls(root), [], 'the second run asks the judge nothing');
+    assert.deepEqual({ ...second.data, generated: '' }, { ...first.data, generated: '' });
+    assert.deepEqual(listed(second.data), [['DESIGN', 'correction', CLI]]);
+  });
+
+  test('a changed judge, or a prompt shown it differently, is judged again', async t => {
+    const once = [...DEMO_BUILD, said('10:14', DEMO, 'before'), said('10:15', DEMO, CLI)];
+    const sameJudge = root => workingJudge(root, { [CLI]: 'correction' });
+    const rows = [
+      ['a changed judge', once, root => changedBytes(workingJudge(root, { [CLI]: 'rework' })), [['slice-tdd · DESIGN', 'before'], ['slice-tdd · DESIGN', CLI]], [['DESIGN', 'rework', CLI]]],
+      ['the same words in another step', [...DEMO_BUILD, said('10:14', DEMO, 'before'), said('10:35', DEMO, CLI)], sameJudge,
+        [['slice-tdd · GREEN', CLI]], [['GREEN', 'correction', CLI]]],
+      ['the same words after another previous prompt', [...DEMO_BUILD, said('10:14', DEMO, 'other before'), said('10:15', DEMO, CLI)], sameJudge,
+        [['slice-tdd · DESIGN', 'other before'], ['slice-tdd · DESIGN', CLI]], [['DESIGN', 'correction', CLI]]],
+    ];
+    for (const [what, again, secondJudge, asked, shown] of rows)
+      await t.test(what, t => {
+        const root = scratch(t);
+        judgedReport(root, once, sameJudge(root));
+        forgetCalls(root);
+        const { data } = judgedReport(root, again, secondJudge(root));
+        assert.deepEqual(judgedTexts(root), asked);
+        assert.deepEqual(listed(data), shown);
+      });
+  });
+
+  test('a failed judge leaves prompts unjudged, caches nothing, and a rerun judges them', async t => {
+    const rows = [
+      ['the judge exits non-zero', root => failingJudge(root), /judge broke/],
+      ['the judge answers an unknown kind', root => workingJudge(root, { [CLI]: 'nonsense' }), undefined],
+      ['the judge leaves a prompt out of its answer', root => workingJudge(root, {}, { omit: [CLI] }), undefined],
+      ['the judge exits non-zero saying nothing', root => failingJudge(root, ''), /exit 1/],
+      ['the judge answers no JSON', root => rawJudge(root, 'Sure! Here are the verdicts.'), /no verdicts/],
+      ['the judge cannot be run', root => { const judge = workingJudge(root); fs.chmodSync(judge, 0o644); return judge; }, /EACCES/],
+      ['there is no judge at that path', root => path.join(root, 'nowhere'), /no judge at .*nowhere/],
+    ];
+    for (const [what, badJudge, problem] of rows)
+      await t.test(what, t => {
+        const root = scratch(t);
+        const events = [...DEMO_BUILD, said('10:15', DEMO, CLI)];
+        const { data, stderr } = judgedReport(root, events, badJudge(root));
+        assert.deepEqual([listed(data), unjudged(data)], [[], [['DESIGN', 1]]]);
+        assert.ok(!fs.existsSync(cacheIn(root)) || fs.readFileSync(cacheIn(root), 'utf8') === '', 'nothing cached');
+        const { text } = openPage(data);
+        assert.match(text, /DESIGN \d+m [^']*? 1 unjudged RED /);
+        if (problem) {
+          assert.match(data.judgeProblem, problem);
+          assert.match(stderr, new RegExp(`^flow-report: .*${problem.source}.*\n$`), 'a one-line warning');
+          assert.doesNotMatch(data.judgeProblem, /and more/, "the judge's first stderr line only");
+          assert.match(text, problem);
+        } else assert.deepEqual([data.judgeProblem, stderr], [undefined, ''], 'an answer missing a verdict is no judge problem');
+        forgetCalls(root);
+        const rerun = judgedReport(root, events, workingJudge(root, { [CLI]: 'correction' }));
+        assert.deepEqual([listed(rerun.data), unjudged(rerun.data), rerun.data.judgeProblem], [[['DESIGN', 'correction', CLI]], [], undefined]);
+      });
+  });
+
+  test('the judge is asked at most 25 prompts at a time, and nothing more once a batch fails', async t => {
+    const many = Array.from({ length: 26 }, (_, i) => said(`2026-12-14T10:31:${String(i).padStart(2, '0')}.000Z`, DEMO, `prompt ${i}`));
+    await t.test('a working judge is asked 25, then 1', t => {
+      const root = scratch(t);
+      const { data } = judgedReport(root, [...DEMO_BUILD, ...many], workingJudge(root, { 'prompt 25': 'retry' }));
+      assert.deepEqual(judgeCalls(root).map(batch => batch.length), [25, 1]);
+      assert.deepEqual(listed(data), [['GREEN', 'retry', 'prompt 25']]);
+    });
+    await t.test("a batch that fails keeps the verdicts of the batches before it", t => {
+      const root = scratch(t), judge = judgeFailingOnCall(root, 2, { 'prompt 0': 'retry' });
+      const first = judgedReport(root, [...DEMO_BUILD, ...many], judge);
+      assert.deepEqual([listed(first.data), unjudged(first.data)], [[['GREEN', 'retry', 'prompt 0']], [['GREEN', 1]]]);
+      forgetCalls(root);
+      const rerun = judgedReport(root, [...DEMO_BUILD, ...many], judge);
+      assert.deepEqual(judgedTexts(root), [['slice-tdd · GREEN', 'prompt 25']], 'only the prompt the failed batch held is asked again');
+      assert.deepEqual(unjudged(rerun.data), []);
+    });
+    await t.test('a failing judge is asked once', t => {
+      const root = scratch(t);
+      const { data } = judgedReport(root, [...DEMO_BUILD, ...many], failingJudge(root));
+      assert.deepEqual(judgeCalls(root).map(batch => batch.length), [25]);
+      assert.deepEqual(unjudged(data), [['GREEN', 26]]);
+    });
+  });
+
+  test('a damaged line in the verdicts file is passed over, and its prompt judged again', t => {
+    const root = scratch(t), judge = workingJudge(root, { [CLI]: 'correction' }), events = [...DEMO_BUILD, said('10:15', DEMO, CLI)];
+    judgedReport(root, events, judge);
+    const [line] = fs.readFileSync(cacheIn(root), 'utf8').trim().split('\n');
+    fs.writeFileSync(cacheIn(root), `{"key": "cut off mid-wr\n${line.replace('"correction"', '"bogus"')}\n`);
+    forgetCalls(root);
+    const { data } = judgedReport(root, events, judge);
+    assert.deepEqual(judgedTexts(root), [['slice-tdd · DESIGN', CLI]]);
+    assert.deepEqual(listed(data), [['DESIGN', 'correction', CLI]]);
+  });
+
+  test('with no judge named, the report asks the flow-judge beside it', t => {
+    const root = scratch(t), tool = path.join(root, 'tool');
+    fs.mkdirSync(tool);
+    for (const file of ['flow-report', 'flow-report.html']) fs.copyFileSync(path.join(TOOL, file), path.join(tool, file));
+    fs.chmodSync(path.join(tool, 'flow-report'), 0o755);
+    fs.renameSync(workingJudge(root, { [CLI]: 'correction' }), path.join(tool, 'flow-judge'));
+    const { data } = reportIn(root, [...DEMO_BUILD, said('10:15', DEMO, CLI)], 'demo', { tool: path.join(tool, 'flow-report'), more: { FLOW_REPORT_JUDGE: '' } });
+    assert.deepEqual(judgedTexts(root), [['slice-tdd · DESIGN', CLI]]);
+    assert.deepEqual(listed(data), [['DESIGN', 'correction', CLI]]);
+  });
+
+  test("a verdict file it cannot write shows a problem, and the page still lists this run's verdicts", t => {
+    const root = scratch(t);
+    fs.mkdirSync(cacheIn(root));
+    const { data, stderr } = judgedReport(root, [...DEMO_BUILD, said('10:15', DEMO, CLI)], workingJudge(root, { [CLI]: 'correction' }));
+    assert.deepEqual(listed(data), [['DESIGN', 'correction', CLI]]);
+    assert.match(data.judgeProblem, /verdicts\.jsonl/);
+    assert.match(stderr, /^flow-report: .*verdicts\.jsonl.*\n$/);
+  });
+
+  test('a judge that fails after verdicts it cannot save shows both problems', t => {
+    const root = scratch(t), many = Array.from({ length: 26 }, (_, i) => said(`2026-12-14T10:31:${String(i).padStart(2, '0')}.000Z`, DEMO, `prompt ${i}`));
+    fs.mkdirSync(cacheIn(root));
+    const { data, stderr } = judgedReport(root, [...DEMO_BUILD, ...many], judgeFailingOnCall(root, 2, { 'prompt 0': 'retry' }));
+    assert.deepEqual(listed(data), [['GREEN', 'retry', 'prompt 0']]);
+    assert.match(data.judgeProblem, /judge broke.*verdicts\.jsonl/);
+    assert.match(stderr, /^flow-report: .*judge broke.*verdicts\.jsonl.*\n$/);
+  });
+
   test("a feature's PRs are its own branches, NN-slug under the feature's name, in NN order", t => {
     const events = [
       prompted('09:00', 'feat/02-b'), committed('09:10', 'feat/02-b', 'acceptance tests for b'),
@@ -627,7 +908,7 @@ describe('the report', () => {
     ];
     for (const [what, args, cwd, says] of cases)
       await t.test(what, () => {
-        const r = run(REPORT, args, { cwd, more: { GIT_CEILING_DIRECTORIES: root } });
+        const r = runReport(args, { cwd, ceiling: root });
         assert.equal(r.status, 1);
         assert.match(r.stderr, says);
       });
@@ -683,6 +964,33 @@ describe('the page', () => {
     assert.match(page.text, /spec — plan 20m Dec 14 09:00 → Dec 14 09:50 · 30m waiting on you .*PR 01 /);
     assert.match(openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [PR] }).text, /spec — plan — .*PR 01 /);
   });
+  test('under each step the page lists its interventions by kind, its unjudged prompts, and what went wrong with the judge', () => {
+    const at = (hh, mm) => local(hh, mm);
+    const said = (kind, text) => ({ kind, text, t: at(9, 1) });
+    const page = openPage({ v: 1, feature: 'feat', generated: at(12, 0), judgeProblem: 'judge failed: judge broke',
+      featureSteps: [{ step: 'spec', start: at(8, 0), end: at(8, 5), ms: 5 * 60000, waitedMs: 0, interventions: [said('retry', 'again please'), said('retry', 'once more')] }],
+      prs: [{ nn: '01', slug: 'a', branch: 'feat/01-a', start: at(9, 0),
+        phases: [
+          { phase: 'DESIGN', start: at(9, 0), end: at(9, 9), ms: 9 * 60000, waitedMs: 0, commits: 1, unjudged: 2,
+            interventions: [said('rework', 'redo it'), said('correction', 'not <that>'), said('correction', 'b')] },
+          { phase: 'TIDY', start: at(9, 9), end: at(9, 10), ms: 60000, waitedMs: 0, commits: 1, unjudged: 1 }],
+        steps: [{ step: 'build', start: at(9, 0), end: at(9, 10), ms: 10 * 60000, waitedMs: 0 },
+          { step: 'publish', start: at(9, 10), end: at(9, 13), ms: 3 * 60000, waitedMs: 0, interventions: [said('correction', 'push it')] }] }] });
+    assert.match(page.text, /judge failed: judge broke/);
+    assert.match(page.text, /spec 5m [^']*? 2 interventions 2 retries: 'again please'; 'once more' plan — /);
+    assert.match(page.text, /DESIGN 9m [^']*? 3 interventions 2 corrections: 'not &lt;that&gt;'; 'b' 1 rework: 'redo it' 2 unjudged TIDY 1m [^']*? 1 unjudged boundary — /);
+    assert.match(page.text, /publish 3m [^']*? 1 intervention 1 correction: 'push it' ?$/);
+    assert.doesNotMatch(page.html, /<that>/);
+    assert.doesNotMatch(page.text, /\b0 (interventions?|unjudged)\b/);
+  });
+
+  test('a long quote is cut at 200 characters, its whitespace collapsed', () => {
+    const step = interventions => ({ step: 'plan', start: local(9, 0), end: local(9, 5), ms: 5 * 60000, waitedMs: 0, interventions });
+    const quoted = text => openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [], featureSteps: [step([{ kind: 'correction', text, t: local(9, 1) }])] }).text;
+    assert.match(quoted(`a\n\n  b ${'x'.repeat(300)}`), new RegExp(`1 correction: 'a b ${'x'.repeat(196)}…'`));
+    assert.match(quoted('y'.repeat(200)), new RegExp(`1 correction: '${'y'.repeat(200)}'`), 'exactly 200 is shown whole');
+  });
+
 });
 
 describe('the hook', () => {

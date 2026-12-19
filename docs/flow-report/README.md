@@ -1,6 +1,6 @@
 # flow-report
 
-How long a finished feature's spec and plan took, and each slice-loop step and slice-tdd phase, and how many commits each phase made, from a log Claude Code's hooks keep.
+How long a finished feature's spec and plan took, and each slice-loop step and slice-tdd phase, how many commits each phase made, and where you had to step in, from a log Claude Code's hooks keep.
 A tool you run, not part of any skill.
 
 ## Install the hook, once
@@ -77,6 +77,31 @@ navigator skill, or when it has no slice-tdd commit or skill call and its first 
 turn that squashed it. Logs written before the hook recorded resets and pushes read boundary, review
 fixes and publish as absent.
 
+### Interventions
+
+Under each step and phase the page lists your **interventions** — a correction, a retry or rework —
+by kind, each with what you typed (whitespace collapsed, cut at 200 characters). A step with none
+shows nothing. Your own prompts are the candidates: not a slash command, a subagent's prompt, or a
+message the harness sends as a prompt (a task notification, a peer message, a system reminder). Each
+is placed in the smallest step or phase whose time holds it, in a session that step ran in, and a
+judge decides whether it was an intervention, seeing the step, the prompt and your previous prompt
+in that session. Answering a question as asked, a go-ahead or a new request is not one.
+
+The judge is `flow-judge` beside the report, or the executable `FLOW_REPORT_JUDGE` names. It reads
+`{"prompts":[{id, step, text, previous}]}` on stdin and writes `{"verdicts":[{id, kind}]}`, kind
+`correction`, `retry`, `rework` or `none`. `flow-judge` asks Claude Haiku through `claude -p`
+(hooks off, no tools, no saved session, run outside any repo), up to 25 prompts a call — so a
+first report costs a few Haiku calls and needs `claude` signed in. Verdicts are cached in
+`verdicts.jsonl` beside the log, keyed by the judge's bytes and exactly what it was shown, so a rerun
+asks nothing new, and changing the judge judges everything again. If the judge fails, the report
+still writes the page: the prompts it couldn't judge show as `N unjudged`, the page and stderr say
+why, nothing about them is cached, and the next run tries again. Known limits:
+
+- a prompt in no step's time (between a spec and a plan run, before a PR's first event) is not judged;
+- the judge never sees the agent's reply, so a terse "no" can be misread;
+- in feature-spec and slice-plan, answering the agent's question doesn't count, but a point added on
+  top of an earlier answer can still read as a correction, and a follow-up as a retry.
+
 A phase is named by its commit subjects, `slice-tdd: <what>`: `PHASE_END_SUBJECTS` in
 `flow-report` maps each phase to them, and is the one place to update when slice-tdd's subjects
 change. HAND BACK is slice-tdd's SHIP step.
@@ -84,7 +109,8 @@ change. HAND BACK is slice-tdd's SHIP step.
 ## Tests
 
 `node --test docs/flow-report/flow-report.test.mjs` — runs the hook, the install and the report in
-throwaway repos and HOMEs. `fixtures/flow-view-pr-link.events.jsonl` is a real feature's log,
+throwaway repos and HOMEs. The report's tests point `FLOW_REPORT_JUDGE` at a stub judge; none runs
+`claude`. `flow-judge` itself is checked only by hand, on a real feature's log. `fixtures/flow-view-pr-link.events.jsonl` is a real feature's log,
 trimmed to each PR's first event, its commits, pushes and PR openings, and its sessions' Stops,
 prompts (without their text) and subagent starts and stops.
 `fixtures/flow-observability-spec-plan.events.jsonl` is the spec and plan session of this repo's
