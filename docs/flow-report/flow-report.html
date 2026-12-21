@@ -13,7 +13,7 @@ main{max-width:900px;margin:0 auto;padding:16px}
 h1{font-size:19px;margin:0 0 4px}
 h2{font-size:15px;margin:0 0 8px}
 .meta{color:var(--muted);font-size:12px}
-.pr,.feature-steps{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:14px 0}
+.pr,.feature-steps,.cycles{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:14px 0}
 table{width:100%;border-collapse:collapse;font-size:13px}
 td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
 td.time,td.commits{text-align:right;font-variant-numeric:tabular-nums}
@@ -31,6 +31,7 @@ tr.phase+tr.interventions td{padding-left:40px}
 <script>
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const minutes = ms => `${Math.floor(ms / 60000)}m`;
+const took = ms => ms < 60000 ? `${Math.floor(ms / 1000)}s` : minutes(ms);
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const pad = n => String(n).padStart(2, '0');
 const local = iso => { const d = new Date(iso); return `${d.toDateString().slice(4, 10)} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
@@ -56,6 +57,8 @@ const stepCount = s => [s.rounds?.length ? count(s.rounds.length, 'round', 'roun
 const roundRow = (r, i) => row(`round ${i + 1}`, minutes(r.ms), count(r.commits, 'commit', 'commits'), `${range(r)} · started by ${quote(r.startedBy)}`, 'round') + interventionRows(r);
 const roundRows = s => (s.rounds ?? []).map(roundRow).join('');
 const stepRow = (name, s) => s ? row(name, minutes(s.ms), stepCount(s), range(s), 'step') + roundRows(s) + interventionRows(s) : row(name, '—', '', '', 'step');
+const cycleRow = c => row(`${c.where} → ${c.delivered}`, took(c.ms), '', `${range(c)} · asked ${quote(c.startedBy)}`, 'cycle');
+const cyclesSection = cycles => cycles?.length ? `<section class="cycles"><h2>cycles</h2><p class="meta">each request to what it delivered, labelled by what that was: wall-clock time, waits included, unlike the steps' running time</p><table>${cycles.map(cycleRow).join('')}</table></section>` : '';
 const stepRows = pr => STEPS.map(name => stepRow(name, pr.steps?.find(s => s.step === name)) + (name === 'build' ? pr.phases.map(phaseRow).join('') : '')).join('');
 
 const data = window.REPORT_DATA;
@@ -64,6 +67,7 @@ document.querySelector('#app').innerHTML =
   `<h1>${esc(data.feature)}</h1><p class="meta">the spec and plan steps, then each PR's slice-loop steps, slice-tdd's phases inside build: running time less time waiting on you, and each phase's commit count · written ${esc(local(data.generated))}</p>` +
   (data.judgeProblem ? `<p class="problem">Some prompts went unjudged: ${esc(data.judgeProblem)}</p>` : '') +
   `<section class="feature-steps"><h2>spec and plan</h2><table>${FEATURE_STEPS.map(name => stepRow(name, data.featureSteps?.find(s => s.step === name))).join('')}</table></section>` +
+  cyclesSection(data.cycles) +
   data.prs.map(pr => `<section class="pr"><h2>PR ${esc(pr.nn)} · ${pr.byHand ? 'by hand · ' : ''}${esc(pr.slug)}</h2>
     <p class="meta">${esc(pr.branch)} · first event ${esc(local(pr.start))}</p>
     ${pr.byHand ? '' : `<table>${stepRows(pr)}</table>`}</section>`).join('');
