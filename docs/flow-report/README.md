@@ -57,6 +57,19 @@ time, less waits on you:
   with its rounds;
 - **publish** — the squash to the first `gh pr create` after it naming the branch (`--head`, or none
   from the branch itself), else such a `git push`; its time and its waits leave out review fixes'.
+- **after publish** — the work you send back once the PR is published, round by round, each round
+  with its time, its commits and the prompt that started it. A round opens at your prompt in a turn
+  after publish that touches the branch — commits to it, pushes it unforced, or stops on it having
+  committed or pushed to no other branch — and closes at the branch's unforced push, or at the last
+  touching turn's Stop when a turn that doesn't touch it follows. A turn a harness message opened
+  starts none. The step's time and commits are its rounds' sums; your prompts inside a round are
+  its interventions, the one that started it never judged. A held or by-hand PR has none. Known
+  limits: a send-back on the same branch with no push between merges into the open round; a
+  no-commit question answered from a later branch, without switching, gets no round; commits carry
+  no session, so a round counts any commit to the branch in its time, and commits outside any round
+  count nowhere; a branch only pushed counts as published, as for publish; a correction can land on
+  a shorter next-PR phase that straddles the round; the steps add up to the PR's time only through
+  publish.
 
 Before the PRs, the page shows the feature's **spec** and **plan** steps, with the same running
 time less waits on you. A step opens when the main session invokes feature-spec or slice-plan — a

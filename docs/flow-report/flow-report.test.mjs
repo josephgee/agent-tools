@@ -483,6 +483,78 @@ describe('the report', () => {
       });
   });
 
+  const said = (when, branch, prompt, session = 's') => ({ ...prompted(when, branch, session), prompt });
+  const pushed = (when, branch, act = 'git push') => published(when, branch, [act]);
+  const SEND_BACK = 'reviewer says the retry loop swallows errors', CI_RED = 'CI fails on node 20';
+  const SENT_BACK_ONCE = [said('13:00', DEMO, SEND_BACK), plainCommit('13:20', DEMO, 'one'), plainCommit('13:30', DEMO, 'two'), plainCommit('13:40', DEMO, 'three'),
+    pushed('14:00', DEMO), stopped('14:01', DEMO)];
+  const afterPublishOf = pr => pr.steps.find(s => s.step === 'after publish');
+  const Y_PUBLISHED = [prompted('12:00', DEMO_Y), plainCommit('12:10', DEMO_Y, 'y works'), stopped('12:15', DEMO_Y),
+    prompted('12:20', DEMO_Y), squashed('12:21', DEMO_Y, DEMO), published('12:22', DEMO_Y), stopped('12:23', DEMO_Y)];
+
+  test('a PR sent back after publish shows its after-publish step, round by round', t => {
+    const data = reportFor(t, [...DEMO_PUBLISHED, ...SENT_BACK_ONCE], 'demo');
+    const span = { start: at('13:00'), end: at('14:00'), ms: 60 * 60000, waitedMs: 0, commits: 3 };
+    assert.deepEqual(afterPublishOf(data.prs[0]), { step: 'after publish', ...span, rounds: [{ ...span, startedBy: SEND_BACK, session: 's' }] });
+    assert.deepEqual(stepNames(data.prs[0]), ['build', 'boundary', 'publish', 'after publish']);
+    assert.match(openPage(data).text, /after publish 60m 1 round · 3 commits .*round 1 60m 3 commits .* · started by 'reviewer says the retry loop swallows errors'/);
+  });
+
+  test('after-publish rounds start at a send-back prompt and end when the agent comes back', async t => {
+    const A = DEMO, B = DEMO_Y;
+    const rows = [
+      ['ends at the push', [...DEMO_PUBLISHED, ...SENT_BACK_ONCE], [[SEND_BACK, 60, 3]]],
+      ['two send-backs give 2 rounds', [...DEMO_PUBLISHED, ...SENT_BACK_ONCE,
+        said('15:00', A, CI_RED), plainCommit('15:10', A, 'node 20'), pushed('15:20', A), stopped('15:21', A)],
+        [[SEND_BACK, 60, 3], [CI_RED, 20, 1]]],
+      ['a no-commit round ends at its Stop', [...DEMO_PUBLISHED,
+        said('13:00', A, 'is the retry bounded?'), stopped('13:05', A), said('14:00', B, 'start the next one'), stopped('14:30', B)],
+        [['is the retry bounded?', 5, 0]]],
+      ['a red suite fixed and pushed', [...DEMO_PUBLISHED,
+        said('13:00', A, 'suite went red, fix it'), plainCommit('13:15', A, 'fix the suite'), pushed('13:20', A), stopped('13:21', A)],
+        [['suite went red, fix it', 20, 1]]],
+      ['nothing after publish → absent', DEMO_PUBLISHED, undefined],
+      ['held → absent', [...DEMO_BUILD, said('13:00', A, SEND_BACK), plainCommit('13:20', A, 'one'), stopped('13:21', A)], undefined],
+      ['by hand → absent', [prompted('13:00', B), skillCalled('13:01', B, 'navigator'), plainCommit('13:20', B, 'step'), stopped('13:30', B),
+        prompted('14:00', B), squashed('14:01', B, A), published('14:02', B), stopped('14:03', B),
+        said('15:00', B, SEND_BACK), plainCommit('15:10', B, 'fix'), pushed('15:20', B), stopped('15:21', B)], undefined, '02'],
+      ['a "go on" turn that stops on the next branch is not a round', [...DEMO_PUBLISHED, ...SENT_BACK_ONCE,
+        said('15:00', A, 'go on'), plainCommit('15:10', B, 'y work'), stopped('15:30', B)],
+        [[SEND_BACK, 60, 3]]],
+      ['a force-push restack is not a round', [...DEMO_PUBLISHED,
+        said('13:00', B, 'restack the stack'), pushed('13:04', A, 'git push -f'), pushed('13:05', A, 'git push --force-with-lease'), pushed('13:06', A, `git push origin +${A}`),
+        pushed('13:07', B, 'git push -f'), stopped('13:08', B)],
+        undefined],
+      ['a restack ending on a published last branch is not that PR\'s round', [...DEMO_PUBLISHED, ...Y_PUBLISHED,
+        said('14:00', B, 'reviewer on PR 01 says rename x'), plainCommit('14:10', A, 'rename x'), pushed('14:15', A),
+        pushed('14:20', B, 'git push --force-with-lease'), stopped('14:21', B)],
+        undefined, '02'],
+      ['a force-push-only restack ending on a published last branch is not that PR\'s round', [...DEMO_PUBLISHED, ...Y_PUBLISHED,
+        said('14:00', B, 'restack the stack'), pushed('14:05', A, 'git push --force-with-lease'), stopped('14:06', B)],
+        undefined, '02'],
+      ['a round the log ends inside closes at its last Stop', [...DEMO_PUBLISHED,
+        said('13:00', A, SEND_BACK), plainCommit('13:10', A, 'one'), stopped('13:15', A)],
+        [[SEND_BACK, 15, 1]]],
+      ['a harness message opens no round', [...DEMO_PUBLISHED,
+        said('13:00', A, '<task-notification>\n<status>completed</status>\n</task-notification>'), plainCommit('13:10', A, 'fix'), pushed('13:15', A), stopped('13:16', A)],
+        undefined],
+    ];
+    for (const [what, events, rounds, nn = '01'] of rows)
+      await t.test(what, t => {
+        const step = afterPublishOf(reportFor(t, events, 'demo').prs.find(pr => pr.nn === nn));
+        assert.deepEqual(step?.rounds.map(r => [r.startedBy, minutes(r), r.commits]), rounds);
+        if (step) assert.deepEqual([step.ms, step.waitedMs, step.commits], ['ms', 'waitedMs', 'commits'].map(key => step.rounds.reduce((sum, r) => sum + r[key], 0)));
+      });
+  });
+
+  test('work before publish reads the same with or without what follows it', t => {
+    const before = reportFor(t, DEMO_TWO_FIXES, 'demo').prs[0];
+    const after = reportFor(t, [...DEMO_TWO_FIXES, ...SENT_BACK_ONCE], 'demo').prs[0];
+    assert.deepEqual(stepNames(after), [...stepNames(before), 'after publish']);
+    assert.deepEqual(after.steps.slice(0, -1), before.steps);
+    assert.deepEqual(after.phases, before.phases);
+  });
+
   const onDay13 = time => onDay(13, time);
   const invoked = (when, skill, session) => ({ ...prompted(when, 'main', session), prompt: `/${skill} demo` });
   const named = (when, files, session) => ({ v: 1, t: at(when), event: 'PostToolUse', session, branch: 'main', tool: 'Bash', command: 'git add -A', files });
@@ -580,7 +652,6 @@ describe('the report', () => {
       await t.test(what, t => assert.deepEqual(specPlanSteps(t, events), steps));
   });
 
-  const said = (when, branch, prompt, session = 's') => ({ ...prompted(when, branch, session), prompt });
   const CALLS_FILE = 'judge-calls', KINDS_FILE = 'judge-kinds.json';
   function writeJudge(dir, answer) {
     const file = path.join(dir, 'judge');
@@ -711,6 +782,10 @@ ${ANSWER_BY_KINDS}`);
         said('12:00', DEMO, 'redo the fix'), plainCommit('12:08', DEMO, 'X works, fixed again.'), stopped('12:11', DEMO),
         prompted('12:30', DEMO), published('12:32', DEMO), stopped('12:33', DEMO)],
         [['slice-loop · review fixes', 'redo the fix']], [['review fixes', 'correction', 'redo the fix']]],
+      ['a correction in an after-publish round is after publish\'s, and the send-back is never judged', [
+        ...DEMO_PUBLISHED, said('13:00', DEMO, SEND_BACK), stopped('13:05', DEMO),
+        said('13:10', DEMO, 'no, keep the retry count'), plainCommit('13:20', DEMO, 'fix'), pushed('14:00', DEMO), stopped('14:01', DEMO)],
+        [['slice-loop · after publish', 'no, keep the retry count']], [['after publish', 'correction', 'no, keep the retry count']]],
       ['spec and plan prompts are placed by run; one between the runs is in neither', [
         invoked(onDay13('09:00'), 'feature-spec', S), named(onDay13('09:05'), ['spec-demo.md'], S), stopped(onDay13('09:20'), 'main', S),
         said(onDay13('09:50'), 'main', 'spec wording', S), stopped(onDay13('10:00'), 'main', S),
@@ -942,7 +1017,7 @@ describe('the page', () => {
         { phase: 'DESIGN', start: local(9, 30), end: local(9, 58), ms: 12 * 60000 + 1, waitedMs: 15 * 60000 + 59999, commits: 1 },
         { phase: 'TIDY', start: local(9, 58), end: local(10, 0), ms: 2 * 60000, commits: 4 }] }] });
     assert.match(page.text, /running time less time waiting on you, and each phase's commit count · written/);
-    assert.match(page.text, /ACCEPT 25m 1 commit Dec 14 09:05 → Dec 14 09:30 DESIGN 12m 1 commit Dec 14 09:30 → Dec 14 09:58 · 15m waiting on you TIDY 2m 4 commits Dec 14 09:58 → Dec 14 10:00 boundary — review fixes — publish — ?$/);
+    assert.match(page.text, /ACCEPT 25m 1 commit Dec 14 09:05 → Dec 14 09:30 DESIGN 12m 1 commit Dec 14 09:30 → Dec 14 09:58 · 15m waiting on you TIDY 2m 4 commits Dec 14 09:58 → Dec 14 10:00 boundary — review fixes — publish — after publish — ?$/);
   });
   test("each PR lists its loop steps with slice-tdd's phases inside build, an absent step as —, and a by-hand PR with no figures", () => {
     const page = openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [
@@ -979,9 +1054,22 @@ describe('the page', () => {
     assert.match(page.text, /judge failed: judge broke/);
     assert.match(page.text, /spec 5m [^']*? 2 interventions 2 retries: 'again please'; 'once more' plan — /);
     assert.match(page.text, /DESIGN 9m [^']*? 3 interventions 2 corrections: 'not &lt;that&gt;'; 'b' 1 rework: 'redo it' 2 unjudged TIDY 1m [^']*? 1 unjudged boundary — /);
-    assert.match(page.text, /publish 3m [^']*? 1 intervention 1 correction: 'push it' ?$/);
+    assert.match(page.text, /publish 3m [^']*? 1 intervention 1 correction: 'push it' after publish — ?$/);
     assert.doesNotMatch(page.html, /<that>/);
     assert.doesNotMatch(page.text, /\b0 (interventions?|unjudged)\b/);
+  });
+
+  test('the page shows after publish round by round, each with its commits and the prompt that started it, and — when there is none', () => {
+    const span = (from, to, ms, commits, more = {}) => ({ start: local(...from), end: local(...to), ms, waitedMs: 0, commits, ...more });
+    const rounds = [span([13, 0], [14, 0], 60 * 60000, 3, { startedBy: 'reviewer says <the>\n retry loop swallows errors', session: 's' }),
+      span([15, 0], [15, 20], 20 * 60000, 0, { startedBy: 'is it bounded?', session: 's' })];
+    const pr = (nn, steps) => ({ nn, slug: nn, branch: `feat/${nn}`, start: local(9, 0), phases: [], steps });
+    const page = openPage({ v: 1, feature: 'feat', generated: local(16, 0), prs: [
+      pr('01', [{ step: 'after publish', ...span([13, 0], [15, 20], 80 * 60000, 3), rounds }]), pr('02', [])] });
+    const [first, second] = page.text.split('PR 02');
+    assert.match(first, /publish — after publish 80m 2 rounds · 3 commits Dec 14 13:00 → Dec 14 15:20 round 1 60m 3 commits Dec 14 13:00 → Dec 14 14:00 · started by 'reviewer says &lt;the&gt; retry loop swallows errors' round 2 20m 0 commits Dec 14 15:00 → Dec 14 15:20 · started by 'is it bounded\?' ?$/);
+    assert.match(second, /publish — after publish — ?$/);
+    assert.doesNotMatch(page.html, /<the>/);
   });
 
   test('a long quote is cut at 200 characters, its whitespace collapsed', () => {
