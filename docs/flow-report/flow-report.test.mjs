@@ -133,6 +133,7 @@ describe('the report', () => {
   const nextDay = time => onDay(15, time);
   const at = when => when.endsWith('Z') ? when : onDay(14, when);
   const prompted = (when, branch, session = 's') => ({ v: 1, t: at(when), event: 'UserPromptSubmit', session, branch });
+  const said = (when, branch, prompt, session = 's') => ({ ...prompted(when, branch, session), prompt });
   const stopped = (when, branch, session = 's') => ({ v: 1, t: at(when), event: 'Stop', session, branch });
   const subagent = (from, to, branch, agent_id = 'a1', session = 's') => [
     ...from ? [{ v: 1, t: at(from), event: 'SubagentStart', session, agent_id, agent_type: 'general-purpose', branch }] : [],
@@ -318,6 +319,7 @@ describe('the report', () => {
   const published = (when, branch, acts = [`git push -u origin ${branch}`, `gh pr create --base main --head ${branch} --fill`]) =>
     ({ v: 1, t: at(when), event: 'PostToolUse', session: 's', branch, tool: 'Bash', command: 'git add -A', acts });
   const step = (name, start, end, ms, waitedMs, more = {}) => ({ step: name, start: at(start), end: at(end), ms, waitedMs, ...more });
+  const round = (start, end, ms, commits, startedBy) => ({ start: at(start), end: at(end), ms, waitedMs: 0, commits, startedBy, session: 's' });
   const stepNames = pr => pr.steps?.map(s => s.step);
   function assertStepsCover(pr) {
     const lastEnd = Math.max(...pr.steps.map(s => Date.parse(s.end)));
@@ -331,9 +333,10 @@ describe('the report', () => {
     squashed('11:06', DEMO, 'main'), stopped('11:07', DEMO)];
   const DEMO_BUILT = [step('build', '10:00', '11:00', 60 * 60000, 0), step('boundary', '11:00', '11:06', 6 * 60000, 0)];
   const DEMO_PUBLISHED = [...DEMO_BUILD, prompted('11:20', DEMO), published('11:22', DEMO), stopped('11:23', DEMO)];
+  const FIX_IT = 'the empty state reads wrong', FIX_AGAIN = 'still wrong on a narrow screen';
   const DEMO_TWO_FIXES = [...DEMO_BUILD,
-    prompted('11:20', DEMO), plainCommit('11:35', DEMO, 'X works, fixed.'), stopped('11:40', DEMO),
-    prompted('12:00', DEMO), plainCommit('12:08', DEMO, 'X works, fixed again.'), stopped('12:11', DEMO),
+    said('11:20', DEMO, FIX_IT), plainCommit('11:35', DEMO, 'X works, fixed.'), stopped('11:40', DEMO),
+    said('12:00', DEMO, FIX_AGAIN), plainCommit('12:08', DEMO, 'X works, fixed again.'), stopped('12:11', DEMO),
     prompted('12:30', DEMO), published('12:32', DEMO), stopped('12:33', DEMO)];
 
   test("each PR shows its slice-loop steps in order, each with its running time", t => {
@@ -347,9 +350,12 @@ describe('the report', () => {
     const data = reportFor(t, DEMO_TWO_FIXES, 'demo');
     const pr = data.prs[0];
     assert.deepEqual(pr.steps, [
-      ...DEMO_BUILT, step('review fixes', '11:20', '12:11', 31 * 60000, 20 * 60000, { rounds: 2 }), step('publish', '11:06', '12:32', 3 * 60000, 32 * 60000)]);
+      ...DEMO_BUILT, step('review fixes', '11:20', '12:11', 31 * 60000, 20 * 60000, { commits: 2, rounds: [
+        round('11:20', '11:40', 20 * 60000, 1, FIX_IT),
+        round('12:00', '12:11', 11 * 60000, 1, FIX_AGAIN)] }),
+      step('publish', '11:06', '12:32', 3 * 60000, 32 * 60000)]);
     assertStepsCover(pr);
-    assert.match(openPage(data).text, /review fixes 31m 2 rounds /);
+    assert.match(openPage(data).text, /review fixes 31m 2 rounds · 2 commits /);
   });
 
   test("a wait on the user at the review stop is in no loop step's time", t => {
@@ -403,12 +409,13 @@ describe('the report', () => {
         ...DEMO_BUILD, prompted('11:20', A), plainCommit('11:21', A, 'X works, amended.'), published(ACT_AT, A), stopped('11:23', A)],
         [...DEMO_BUILT, step('publish', '11:06', ACT_AT, 3 * 60000, 13 * 60000)]],
       ['a round resumed after a Stop with no prompt between is one round', [
-        ...DEMO_BUILD, prompted('11:20', A), plainCommit('11:30', A, 'fix one'), stopped('11:35', A), plainCommit('11:40', A, 'fix two'), stopped('11:45', A),
+        ...DEMO_BUILD, said('11:20', A, FIX_IT), plainCommit('11:30', A, 'fix one'), stopped('11:35', A), plainCommit('11:40', A, 'fix two'), stopped('11:45', A),
         prompted('12:00', A), published('12:02', A), stopped('12:03', A)],
-        [...DEMO_BUILT, step('review fixes', '11:20', '11:45', 25 * 60000, 0, { rounds: 1 }), step('publish', '11:06', '12:02', 3 * 60000, 28 * 60000)]],
+        [...DEMO_BUILT, step('review fixes', '11:20', '11:45', 25 * 60000, 0, { commits: 2, rounds: [round('11:20', '11:45', 25 * 60000, 2, FIX_IT)] }),
+          step('publish', '11:06', '12:02', 3 * 60000, 28 * 60000)]],
       ['a held PR with rounds: review fixes runs from the squash to the end of its last round', [
-        ...DEMO_BUILD, prompted('11:20', A), plainCommit('11:30', A, 'fix'), stopped('11:35', A), prompted('11:50', A), stopped('11:51', A)],
-        [...DEMO_BUILT, step('review fixes', '11:06', '11:35', 16 * 60000, 13 * 60000, { rounds: 1 })]],
+        ...DEMO_BUILD, said('11:20', A, FIX_IT), plainCommit('11:30', A, 'fix'), stopped('11:35', A), prompted('11:50', A), stopped('11:51', A)],
+        [...DEMO_BUILT, step('review fixes', '11:06', '11:35', 16 * 60000, 13 * 60000, { commits: 1, rounds: [round('11:20', '11:35', 15 * 60000, 1, FIX_IT)] })]],
       ['a reset onto HEAD~1 after hand back is not a squash', [
         prompted('10:00', A), committed('10:10', A, 'hand back x'), squashed('10:20', A, 'HEAD~1'), stopped('10:30', A)],
         [step('build', '10:00', '10:10', 10 * 60000, 0)]],
@@ -439,8 +446,9 @@ describe('the report', () => {
         [...DEMO_BUILT, step('publish', '11:06', ACT_AT, 3 * 60000, 13 * 60000)]],
       ['a held PR whose turns opened on another branch counts each of them that commits to it as a round', [
         prompted('10:00', 'main'), committed('10:10', A, 'hand back x'), squashed('10:20', A, 'main'), stopped('10:25', 'main'),
-        prompted('10:30', 'main'), plainCommit('10:40', A, 'fix'), stopped('10:45', 'main')],
-        [step('build', '10:10', '10:10', 0, 0), step('boundary', '10:10', '10:20', 10 * 60000, 0), step('review fixes', '10:20', '10:45', 20 * 60000, 5 * 60000, { rounds: 1 })]],
+        said('10:30', 'main', FIX_IT), plainCommit('10:40', A, 'fix'), stopped('10:45', 'main')],
+        [step('build', '10:10', '10:10', 0, 0), step('boundary', '10:10', '10:20', 10 * 60000, 0),
+          step('review fixes', '10:20', '10:45', 20 * 60000, 5 * 60000, { commits: 1, rounds: [round('10:30', '10:45', 15 * 60000, 1, FIX_IT)] })]],
       ['a PR the agent is building without slice-tdd, not yet squashed, shows build up to its last commit', [
         prompted('10:00', A), plainCommit('10:20', A, 'one'), stopped('10:30', A)],
         [step('build', '10:00', '10:20', 20 * 60000, 0)]],
@@ -483,7 +491,6 @@ describe('the report', () => {
       });
   });
 
-  const said = (when, branch, prompt, session = 's') => ({ ...prompted(when, branch, session), prompt });
   const pushed = (when, branch, act = 'git push') => published(when, branch, [act]);
   const SEND_BACK = 'reviewer says the retry loop swallows errors', CI_RED = 'CI fails on node 20';
   const SENT_BACK_ONCE = [said('13:00', DEMO, SEND_BACK), plainCommit('13:20', DEMO, 'one'), plainCommit('13:30', DEMO, 'two'), plainCommit('13:40', DEMO, 'three'),
@@ -545,6 +552,57 @@ describe('the report', () => {
         assert.deepEqual(step?.rounds.map(r => [r.startedBy, minutes(r), r.commits]), rounds);
         if (step) assert.deepEqual([step.ms, step.waitedMs, step.commits], ['ms', 'waitedMs', 'commits'].map(key => step.rounds.reduce((sum, r) => sum + r[key], 0)));
       });
+  });
+
+  const SPLIT = 'the timing table is unreadable, split it', KEEP_HEADER = 'no, keep the header', BOLD_HEADER = 'no, the header stays bold';
+  const SENT_BACK_AT_REVIEW = [...DEMO_BUILD,
+    said('12:05', DEMO, SPLIT), stopped('12:15', DEMO), said('12:15', DEMO, KEEP_HEADER), stopped('12:30', DEMO), said('12:30', DEMO, BOLD_HEADER),
+    plainCommit('12:44', DEMO, 'X works, split.'), plainCommit('12:45', DEMO, 'X works, header kept.'), stopped('12:45', DEMO),
+    prompted('13:00', DEMO), published('13:02', DEMO), stopped('13:03', DEMO)];
+  const reviewFixesOf = pr => pr.steps.find(s => s.step === 'review fixes');
+
+  test("review fixes count rounds from the user's send-back prompt, not the round's first commit", t => {
+    const pr = reportFor(t, SENT_BACK_AT_REVIEW, 'demo').prs[0];
+    const span = { start: at('12:05'), end: at('12:45'), ms: 40 * 60000, waitedMs: 0, commits: 2 };
+    const { rounds: [{ unjudged, ...round }], ...step } = reviewFixesOf(pr);
+    assert.deepEqual({ ...step, rounds: [round] }, { step: 'review fixes', ...span, rounds: [{ ...span, startedBy: SPLIT, session: 's' }] });
+    assertStepsCover(pr);
+  });
+
+  test('review rounds start at a send-back prompt and end when the agent re-presents', async t => {
+    const A = DEMO, FIRST = 'the column names are wrong', RENAME = 'also rename the column', WHY = 'why is boundary 0m here?';
+    const approved = (when, publishAt, stopAt) => [prompted(when, A), published(publishAt, A), stopped(stopAt, A)];
+    const ONE_ROUND = [said('12:05', A, FIRST), plainCommit('12:10', A, 'X works, renamed.'), stopped('12:12', A)];
+    const rows = [
+      ['the send-back row', SENT_BACK_AT_REVIEW, [[SPLIT, 40, 2]]],
+      ['a second send-back after a re-presentation starts a second round', [...DEMO_BUILD, ...ONE_ROUND,
+        said('12:20', A, RENAME), plainCommit('12:25', A, 'X works, column renamed.'), stopped('12:27', A), ...approved('12:40', '12:42', '12:43')],
+        [[FIRST, 7, 1], [RENAME, 7, 1]]],
+      ['a round with no commits still counts', [...DEMO_BUILD, said('12:05', A, WHY), stopped('12:10', A), ...approved('12:20', '12:22', '12:23')],
+        [[WHY, 5, 0]]],
+      ['approved without a send-back → absent', DEMO_PUBLISHED, undefined],
+      ['a task-notification at the review stop opens no round', [...DEMO_BUILD,
+        said('12:05', A, '<task-notification>\n<status>completed</status>\n</task-notification>'), plainCommit('12:06', A, 'X works, fixed.'), stopped('12:07', A),
+        ...approved('12:20', '12:22', '12:23')],
+        undefined],
+    ];
+    for (const [what, events, rounds] of rows)
+      await t.test(what, t => {
+        const pr = reportFor(t, events, 'demo').prs[0];
+        const step = reviewFixesOf(pr);
+        assert.deepEqual(step?.rounds.map(r => [r.startedBy, minutes(r), r.commits]), rounds);
+        if (step) assert.deepEqual([step.end, step.commits], [step.rounds.at(-1).end, step.rounds.reduce((sum, r) => sum + r.commits, 0)]);
+        assertStepsCover(pr);
+      });
+  });
+
+  test('work after publish stays out of review fixes', t => {
+    const A = DEMO, FIRST = 'the column names are wrong';
+    const pr = reportFor(t, [...DEMO_BUILD, said('12:05', A, FIRST), plainCommit('12:10', A, 'X works, renamed.'), stopped('12:12', A),
+      prompted('12:20', A), published('12:22', A), stopped('12:23', A), ...SENT_BACK_ONCE], 'demo').prs[0];
+    const roundRows = step => step.rounds.map(r => [r.startedBy, minutes(r), r.commits]);
+    assert.deepEqual(roundRows(reviewFixesOf(pr)), [[FIRST, 7, 1]]);
+    assert.deepEqual(roundRows(afterPublishOf(pr)), [[SEND_BACK, 60, 3]]);
   });
 
   test('work before publish reads the same with or without what follows it', t => {
@@ -687,7 +745,8 @@ ${ANSWER_BY_KINDS}`);
   const judgedReport = (root, events, judge, feature = 'demo') => reportIn(root, events, feature, { more: { FLOW_REPORT_JUDGE: judge } });
   const stepsOf = data => [
     ...(data.featureSteps ?? []).map(s => [s.step, s]),
-    ...data.prs.flatMap(pr => [...pr.phases.map(p => [p.phase, p]), ...(pr.steps ?? []).map(s => [s.step, s])])];
+    ...data.prs.flatMap(pr => [...pr.phases.map(p => [p.phase, p]),
+      ...(pr.steps ?? []).flatMap(s => [[s.step, s], ...(s.rounds ?? []).map((r, i) => [`${s.step} round ${i + 1}`, r])])])];
   const listed = data => stepsOf(data).flatMap(([name, s]) => (s.interventions ?? []).map(i => [name, i.kind, i.text]));
   const unjudged = data => stepsOf(data).filter(([, s]) => s.unjudged !== undefined).map(([name, s]) => [name, s.unjudged]);
   const cacheIn = root => path.join(root, 'verdicts.jsonl');
@@ -778,14 +837,17 @@ ${ANSWER_BY_KINDS}`);
       ['a prompt between build and the squash is the boundary\'s', [...DEMO_BUILD, said('11:03', DEMO, 'squash it')],
         [['slice-loop · boundary', 'squash it']], [['boundary', 'correction', 'squash it']]],
       ['a prompt in a review-fix round is review fixes\', not publish\'s', [
-        ...DEMO_BUILD, prompted('11:20', DEMO), plainCommit('11:35', DEMO, 'X works, fixed.'), stopped('11:40', DEMO),
-        said('12:00', DEMO, 'redo the fix'), plainCommit('12:08', DEMO, 'X works, fixed again.'), stopped('12:11', DEMO),
+        ...DEMO_BUILD, said('11:20', DEMO, FIX_IT), stopped('11:25', DEMO),
+        said('11:30', DEMO, 'redo the fix'), plainCommit('11:35', DEMO, 'X works, fixed.'), stopped('11:40', DEMO),
         prompted('12:30', DEMO), published('12:32', DEMO), stopped('12:33', DEMO)],
-        [['slice-loop · review fixes', 'redo the fix']], [['review fixes', 'correction', 'redo the fix']]],
+        [['slice-loop · review fixes', 'redo the fix']], [['review fixes round 1', 'correction', 'redo the fix']]],
       ['a correction in an after-publish round is after publish\'s, and the send-back is never judged', [
         ...DEMO_PUBLISHED, said('13:00', DEMO, SEND_BACK), stopped('13:05', DEMO),
         said('13:10', DEMO, 'no, keep the retry count'), plainCommit('13:20', DEMO, 'fix'), pushed('14:00', DEMO), stopped('14:01', DEMO)],
-        [['slice-loop · after publish', 'no, keep the retry count']], [['after publish', 'correction', 'no, keep the retry count']]],
+        [['slice-loop · after publish', 'no, keep the retry count']], [['after publish round 1', 'correction', 'no, keep the retry count']]],
+      ['corrections in a review round sit under that round, and the send-back is never judged', SENT_BACK_AT_REVIEW,
+        [['slice-loop · review fixes', KEEP_HEADER], ['slice-loop · review fixes', BOLD_HEADER]],
+        [['review fixes round 1', 'correction', KEEP_HEADER], ['review fixes round 1', 'correction', BOLD_HEADER]]],
       ['spec and plan prompts are placed by run; one between the runs is in neither', [
         invoked(onDay13('09:00'), 'feature-spec', S), named(onDay13('09:05'), ['spec-demo.md'], S), stopped(onDay13('09:20'), 'main', S),
         said(onDay13('09:50'), 'main', 'spec wording', S), stopped(onDay13('10:00'), 'main', S),
@@ -1025,7 +1087,8 @@ describe('the page', () => {
         phases: [{ phase: 'ACCEPT', start: local(9, 0), end: local(9, 20), ms: 20 * 60000, waitedMs: 0, commits: 1 }],
         steps: [{ step: 'build', start: local(9, 0), end: local(9, 20), ms: 20 * 60000, waitedMs: 0 },
           { step: 'boundary', start: local(9, 20), end: local(9, 26), ms: 6 * 60000, waitedMs: 0 },
-          { step: 'review fixes', start: local(9, 30), end: local(9, 41), ms: 11 * 60000, waitedMs: 0, rounds: 1 }] },
+          { step: 'review fixes', start: local(9, 30), end: local(9, 41), ms: 11 * 60000, waitedMs: 0, commits: 1,
+            rounds: [{ start: local(9, 30), end: local(9, 41), ms: 11 * 60000, waitedMs: 0, commits: 1, startedBy: 'fix it', session: 's' }] }] },
       { nn: '02', slug: 'b', branch: 'feat/02-b', start: local(10, 0), byHand: true, phases: [], steps: [] }] });
     assert.match(page.text, /each PR's slice-loop steps, slice-tdd's phases inside build: running time less time waiting on you, and each phase's commit count · written/);
     assert.match(page.text, /build 20m Dec 14 09:00 → Dec 14 09:20 ACCEPT 20m 1 commit .*boundary 6m .*review fixes 11m 1 round(?!s) .*publish — /);
@@ -1070,6 +1133,16 @@ describe('the page', () => {
     assert.match(first, /publish — after publish 80m 2 rounds · 3 commits Dec 14 13:00 → Dec 14 15:20 round 1 60m 3 commits Dec 14 13:00 → Dec 14 14:00 · started by 'reviewer says &lt;the&gt; retry loop swallows errors' round 2 20m 0 commits Dec 14 15:00 → Dec 14 15:20 · started by 'is it bounded\?' ?$/);
     assert.match(second, /publish — after publish — ?$/);
     assert.doesNotMatch(page.html, /<the>/);
+  });
+
+  test('the page shows review fixes round by round, with corrections under their round', () => {
+    const span = (from, to, ms, commits, more = {}) => ({ start: local(...from), end: local(...to), ms, waitedMs: 0, commits, ...more });
+    const corrected = text => ({ kind: 'correction', text, t: local(12, 15) });
+    const rounds = [span([12, 5], [12, 45], 40 * 60000, 2, { startedBy: 'split it', session: 's', interventions: [corrected('no, keep the header')] }),
+      span([13, 0], [13, 10], 10 * 60000, 1, { startedBy: 'rename it', session: 's' })];
+    const page = openPage({ v: 1, feature: 'feat', generated: local(16, 0), prs: [{ nn: '01', slug: 'a', branch: 'feat/01-a', start: local(9, 0), phases: [],
+      steps: [{ step: 'review fixes', ...span([12, 5], [13, 10], 65 * 60000, 3), rounds }] }] });
+    assert.match(page.text, /review fixes 65m 2 rounds · 3 commits Dec 14 12:05 → Dec 14 13:10 round 1 40m 2 commits Dec 14 12:05 → Dec 14 12:45 · started by 'split it' 1 intervention 1 correction: 'no, keep the header' round 2 10m 1 commit Dec 14 13:00 → Dec 14 13:10 · started by 'rename it' publish — /);
   });
 
   test('a long quote is cut at 200 characters, its whitespace collapsed', () => {

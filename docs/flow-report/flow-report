@@ -51,9 +51,10 @@ function report({ feature, log, out }) {
 
 function pageData(feature, featureSteps, prs, verdicts, judgeProblem) {
   const withVerdicts = step => ({ ...step, ...verdicts.get(step) });
+  const withRoundVerdicts = step => ({ ...withVerdicts(step), ...step.rounds && { rounds: step.rounds.map(withVerdicts) } });
   return {
     v: 1, feature, generated: new Date().toISOString(), featureSteps: featureSteps.map(withVerdicts),
-    prs: prs.map(pr => ({ ...pr, phases: pr.phases.map(withVerdicts), steps: pr.steps.map(withVerdicts) })),
+    prs: prs.map(pr => ({ ...pr, phases: pr.phases.map(withVerdicts), steps: pr.steps.map(withRoundVerdicts) })),
     ...judgeProblem && { judgeProblem },
   };
 }
@@ -257,13 +258,8 @@ function loopStepsOf(pr, phases) {
   if (!squash) return steps;
   steps.push({ step: 'boundary', ...spanOf(buildEnd, squashAt, waits) });
   const publish = publishOf(pr);
-  const rounds = reviewRoundsOf(pr, publish);
-  let reviewFixes;
-  if (rounds.length) {
-    const heldSoFromSquash = !publish;
-    reviewFixes = spanOf(heldSoFromSquash ? squashAt : rounds[0].from, rounds.at(-1).to, waits);
-    steps.push({ step: 'review fixes', ...reviewFixes, rounds: rounds.length });
-  }
+  const reviewFixes = reviewFixesStepOf(pr, publish);
+  if (reviewFixes) steps.push(reviewFixes);
   if (publish) {
     const { start, end, ms, waitedMs } = spanOf(squashAt, Date.parse(publish.t), waits);
     const less = reviewFixes ?? { ms: 0, waitedMs: 0 };
@@ -299,44 +295,68 @@ function refspecsPushed(act) {
   return words?.slice(1);
 }
 
-function reviewRoundsOf({ branch, squash, commits, turns }, publish) {
-  const approval = publish
+function reviewFixesStepOf(pr, publish) {
+  const squashAt = Date.parse(pr.squash.t), before = approvalOf(pr, publish)?.from;
+  const rounds = roundsOf(pr, { after: squashAt, before, endsRound: reviewRoundEnd });
+  if (!rounds.length) return undefined;
+  const heldSoFromSquash = !publish;
+  const span = spanOf(heldSoFromSquash ? squashAt : rounds[0].from, rounds.at(-1).to, pr.waits);
+  const figures = timedRounds(pr, rounds);
+  return { step: 'review fixes', ...span, commits: sumOf(figures, 'commits'), rounds: figures };
+}
+
+function approvalOf({ branch, turns }, publish) {
+  return publish
     ? turns.filter(({ from }) => from <= Date.parse(publish.t)).at(-1)
     : turns.filter(turn => turn.branch === branch).at(-1);
-  const beforeApproval = turn => !approval || turn.from < approval.from;
-  return turns.filter(turn => turn.from > Date.parse(squash.t) && beforeApproval(turn) && commitsIn(commits, turn).length)
-    .sort((p, q) => p.from - q.from);
 }
 
 function afterPublishStepOf(pr, publish) {
-  const rounds = afterPublishRoundsOf(pr, publish).map(({ from, to, opener, session }) => Object.defineProperty(
-    { ...spanOf(from, to, pr.waits), commits: commitsIn(pr.commits, { from, to }).length, startedBy: opener.prompt, session },
-    'opener', { value: opener }));
+  const rounds = timedRounds(pr, roundsOf(pr, { after: Date.parse(publish.t), endsRound: afterPublishRoundEnd }));
   if (!rounds.length) return undefined;
-  const sum = key => rounds.reduce((total, round) => total + round[key], 0);
-  return { step: 'after publish', start: rounds[0].start, end: rounds.at(-1).end, ms: sum('ms'), waitedMs: sum('waitedMs'), commits: sum('commits'), rounds };
+  return { step: 'after publish', start: rounds[0].start, end: rounds.at(-1).end,
+    ms: sumOf(rounds, 'ms'), waitedMs: sumOf(rounds, 'waitedMs'), commits: sumOf(rounds, 'commits'), rounds };
 }
 
-function afterPublishRoundsOf({ branch, commits, events, turns }, publish) {
+function sumOf(rounds, key) {
+  return rounds.reduce((total, round) => total + round[key], 0);
+}
+
+function timedRounds({ waits, commits }, rounds) {
+  return rounds.map(({ from, to, opener, session }) => Object.defineProperty(
+    { ...spanOf(from, to, waits), commits: commitsIn(commits, { from, to }).length, startedBy: opener.prompt, session },
+    'opener', { value: opener }));
+}
+
+function roundsOf({ branch, commits, events, turns }, { after, before = Infinity, endsRound }) {
   const rounds = [];
-  const after = turns.filter(turn => turn.from > Date.parse(publish.t));
-  for (const sessionTurns of groupBy(after, turn => turn.session).values()) {
+  const between = turns.filter(turn => turn.from > after && turn.from < before);
+  for (const sessionTurns of groupBy(between, turn => turn.session).values()) {
     let open = null;
     const close = to => { rounds.push({ ...open, to }); open = null; };
     for (const turn of sessionTurns) {
-      const { touches, pushedAt } = branchActivityOf(turn, branch, commits, events);
-      if (!touches) {
+      const activity = branchActivityOf(turn, branch, commits, events);
+      if (!activity.touches) {
         if (open) close(open.to);
         continue;
       }
       if (!open && isUserPrompt(turn.opener)) open = { from: turn.from, opener: turn.opener, session: turn.session };
       if (!open) continue;
       open.to = turn.to;
-      if (pushedAt !== undefined) close(pushedAt);
+      const endsAt = endsRound(turn, activity);
+      if (endsAt !== undefined) close(endsAt);
     }
     if (open) close(open.to);
   }
   return rounds.sort((p, q) => p.from - q.from);
+}
+
+function reviewRoundEnd(turn, { committed }) {
+  return committed ? turn.to : undefined;
+}
+
+function afterPublishRoundEnd(turn, { pushedAt }) {
+  return pushedAt;
 }
 
 function branchActivityOf(turn, branch, commits, events) {
@@ -346,8 +366,9 @@ function branchActivityOf(turn, branch, commits, events) {
   const branchPush = pushes.find(({ act, e }) => !isForced(act) && pushesBranch(act, e, branch));
   const pushedAt = branchPush && Date.parse(branchPush.e.t);
   const touchedOtherBranch = turnEvents.some(e => e.commits?.length && e.branch !== branch) || pushes.some(({ act, e }) => !pushesBranch(act, e, branch));
-  const touches = commitsIn(commits, turn).length > 0 || branchPush !== undefined || (turn.stoppedOn === branch && !touchedOtherBranch);
-  return { touches, pushedAt };
+  const committed = commitsIn(commits, turn).length > 0;
+  const touches = committed || branchPush !== undefined || (turn.stoppedOn === branch && !touchedOtherBranch);
+  return { touches, pushedAt, committed };
 }
 
 function isForced(act) {
@@ -422,8 +443,8 @@ function flowSkillOf({ agent_id, tool, skill, event, prompt }) {
 
 function stepSpansOf(prs, sessionsOf, featureSteps, runsByStep) {
   const stepSpan = (target, label, sessions, { start, end }) => ({ target, label, sessions, from: Date.parse(start), to: Date.parse(end) });
-  const loopSpans = (step, label, sessions) => !Array.isArray(step.rounds) ? [stepSpan(step, label, sessions, step)]
-    : step.rounds.map(round => ({ ...stepSpan(step, label, new Set([round.session]), round), opener: round.opener }));
+  const loopSpans = (step, label, sessions) => !step.rounds ? [stepSpan(step, label, sessions, step)]
+    : step.rounds.map(round => ({ ...stepSpan(round, label, new Set([round.session]), round), opener: round.opener }));
   const prSpans = prs.flatMap(pr => [
     ...pr.phases.map(phase => stepSpan(phase, `slice-tdd · ${phase.phase}`, sessionsOf.get(pr), phase)),
     ...pr.steps.flatMap(step => loopSpans(step, `slice-loop · ${step.step}`, sessionsOf.get(pr)))]);
