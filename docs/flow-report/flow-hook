@@ -28,6 +28,7 @@ function eventLine(payload) {
   const command = typeof input.command === 'string' ? input.command : undefined;
   return {
     v: 1, t: new Date().toISOString(), event: payload.hook_event_name, session: payload.session_id,
+    source: payload.hook_event_name === 'SessionStart' ? payload.source : undefined,
     prompt_id: payload.prompt_id, agent_id: payload.agent_id, agent_type: payload.agent_type, branch: currentBranch(payload.cwd),
     prompt: typeof payload.prompt === 'string' ? payload.prompt.slice(0, 4000) : undefined,
     tool, command: command?.split('\n')[0].slice(0, 200), skill: input.skill,

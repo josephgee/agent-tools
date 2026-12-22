@@ -96,16 +96,18 @@ const at = when => when.endsWith('Z') ? when : onDay(14, when);
 const prompted = (when, branch, session = 's') => ({ v: 1, t: at(when), event: 'UserPromptSubmit', session, branch });
 const said = (when, branch, prompt, session = 's') => ({ ...prompted(when, branch, session), prompt });
 const stopped = (when, branch, session = 's') => ({ v: 1, t: at(when), event: 'Stop', session, branch });
-const committed = (when, branch, subject, sha = `${branch}@${when}`) => ({ v: 1, t: at(when), event: 'PostToolUse', session: 's', branch,
-  tool: 'Bash', command: 'git commit -qam x', commits: [{ sha, subject: `slice-tdd: ${subject}` }] });
+const ranBash = (when, branch, command, { session = 's', ...more } = {}) => ({ v: 1, t: at(when), event: 'PostToolUse', session, branch, tool: 'Bash', command, ...more });
+const committed = (when, branch, subject, sha = `${branch}@${when}`) => ranBash(when, branch, 'git commit -qam x', { commits: [{ sha, subject: `slice-tdd: ${subject}` }] });
+const filesNamed = (when, files, session) => ranBash(when, 'main', 'git add -A', { session, files });
 const plainCommit = (when, branch, subject) => ({ ...committed(when, branch, 'x'), commits: [{ sha: `${branch}@${when}`, subject }] });
 const squashed = (when, branch, onto, more = {}) => ({ ...plainCommit(when, branch, 'X works.'), commits: [{ sha: `${branch}@${when}`, subject: 'X works.', reset: onto, ...more }] });
 const published = (when, branch, acts = [`git push -u origin ${branch}`, `gh pr create --base main --head ${branch} --fill`]) =>
-  ({ v: 1, t: at(when), event: 'PostToolUse', session: 's', branch, tool: 'Bash', command: 'git add -A', acts });
+  ranBash(when, branch, 'git add -A', { acts });
 const builtThroughSquash = (branch, times) => [...times.slice(0, -1).map(([when, subject]) => committed(when, branch, subject)),
   squashed(times.at(-1)[0], branch, 'main')];
 
 describe('the report', () => {
+  const FEAT_A = 'feat/01-a';
   test('the report for flow-view-pr-link lists its PRs in order, each with its slice-tdd phases in order and their elapsed times', t => {
     const { out } = reportOnFixture(t);
     const data = readData(out);
@@ -153,8 +155,8 @@ describe('the report', () => {
   const phasesFor = (t, events, feature) =>
     reportFor(t, events, feature).prs.map(pr => ({ pr: `${pr.nn} ${pr.slug}`, phases: pr.phases.map(p => [p.phase, minutes(p)]) }));
 
-  const OVERNIGHT = [prompted('17:30', 'feat/01-a'), stopped('18:00', 'feat/01-a'), prompted(nextDay('09:00'), 'feat/01-a'),
-    committed(nextDay('09:05'), 'feat/01-a', 'design for a'), committed(nextDay('09:30'), 'feat/01-a', 'tidy for a')];
+  const OVERNIGHT = [prompted('17:30', FEAT_A), stopped('18:00', FEAT_A), prompted(nextDay('09:00'), FEAT_A),
+    committed(nextDay('09:05'), FEAT_A, 'design for a'), committed(nextDay('09:30'), FEAT_A, 'tidy for a')];
 
   test('a phase that waited overnight on you shows its running time, and the wait beside it', t => {
     const data = reportFor(t, OVERNIGHT);
@@ -164,33 +166,33 @@ describe('the report', () => {
   });
 
   test('waits on you are taken out of the phase they fall in', async t => {
-    const A = 'feat/01-a';
+    const stillWorking = (when, session) => ranBash(when, FEAT_A, 'node --test', { session });
     const rows = [
       ['a wait while a subagent is still working is taken out only after it stops', [
-        prompted('10:00', A), ...subagent('10:05', '10:20', A), stopped('10:06', A), prompted('10:30', A), committed('10:40', A, 'design for a')],
+        prompted('10:00', FEAT_A), ...subagent('10:05', '10:20', FEAT_A), stopped('10:06', FEAT_A), prompted('10:30', FEAT_A), committed('10:40', FEAT_A, 'design for a')],
         [['DESIGN', 30]]],
       ['the wait starts at the last Stop before the prompt', [
-        prompted('10:00', A), ...subagent('10:04', '10:20', A), stopped('10:05', A), stopped('10:25', A), prompted('10:30', A), committed('10:40', A, 'design for a')],
+        prompted('10:00', FEAT_A), ...subagent('10:04', '10:20', FEAT_A), stopped('10:05', FEAT_A), stopped('10:25', FEAT_A), prompted('10:30', FEAT_A), committed('10:40', FEAT_A, 'design for a')],
         [['DESIGN', 35]]],
       ['a second prompt with no Stop between adds nothing', [
-        prompted('10:00', A), stopped('10:05', A), prompted('10:10', A), prompted('10:15', A), committed('10:20', A, 'design for a')],
+        prompted('10:00', FEAT_A), stopped('10:05', FEAT_A), prompted('10:10', FEAT_A), prompted('10:15', FEAT_A), committed('10:20', FEAT_A, 'design for a')],
         [['DESIGN', 15]]],
       ['a SubagentStop with no SubagentStart is passed over', [
-        prompted('10:00', A), stopped('10:05', A), ...subagent(null, '10:10', A, 'lost'), prompted('10:30', A), committed('10:40', A, 'design for a')],
+        prompted('10:00', FEAT_A), stopped('10:05', FEAT_A), ...subagent(null, '10:10', FEAT_A, 'lost'), prompted('10:30', FEAT_A), committed('10:40', FEAT_A, 'design for a')],
         [['DESIGN', 15]]],
       ['a wait in a session with no event on the branch takes nothing', [
-        prompted('10:00', A), stopped('10:01', A), stopped('10:05', 'main', 'o'), prompted('10:15', 'main', 'o'), committed('10:20', A, 'design for a')],
+        prompted('10:00', FEAT_A), stopped('10:01', FEAT_A), stopped('10:05', 'main', 'o'), prompted('10:15', 'main', 'o'), committed('10:20', FEAT_A, 'design for a')],
         [['DESIGN', 20]]],
       ['another session\'s turn on the branch, up to its last Stop, is not a wait', [
-        prompted('09:50', A), stopped('10:00', A), prompted('10:10', A, 'b'), stopped('10:20', A, 'b'), stopped('10:40', A, 'b'),
-        prompted('10:50', A), committed('11:00', A, 'design for a')],
+        prompted('09:50', FEAT_A), stopped('10:00', FEAT_A), prompted('10:10', FEAT_A, 'b'), stopped('10:20', FEAT_A, 'b'), stopped('10:40', FEAT_A, 'b'),
+        prompted('10:50', FEAT_A), committed('11:00', FEAT_A, 'design for a')],
         [['DESIGN', 50]]],
       ['another session\'s turn that never stops keeps the wait running', [
-        prompted('09:50', A), stopped('10:00', A), prompted('10:10', A, 'b'), prompted('10:50', A), committed('11:00', A, 'design for a')],
+        prompted('09:50', FEAT_A), stopped('10:00', FEAT_A), prompted('10:10', FEAT_A, 'b'), prompted('10:50', FEAT_A), committed('11:00', FEAT_A, 'design for a'), stillWorking('11:00', 'b')],
         [['DESIGN', 60]]],
       ['two sessions waiting at once are taken out once', [
-        prompted('09:50', A), prompted('09:55', A, 'b'), stopped('10:00', A), stopped('10:00', A, 'b'), prompted('10:30', A), prompted('10:30', A, 'b'),
-        committed('10:40', A, 'design for a')],
+        prompted('09:50', FEAT_A), prompted('09:55', FEAT_A, 'b'), stopped('10:00', FEAT_A), stopped('10:00', FEAT_A, 'b'), prompted('10:30', FEAT_A), prompted('10:30', FEAT_A, 'b'),
+        committed('10:40', FEAT_A, 'design for a'), stillWorking('10:40', 'b')],
         [['DESIGN', 20]]],
     ];
     for (const [what, events, phases] of rows)
@@ -198,38 +200,37 @@ describe('the report', () => {
   });
 
   test('phases come from the commits the hook recorded, each timed from the end of the phase before it', async t => {
-    const A = 'feat/01-a';
     const rows = [
       ['each phase ends at its last commit; the first starts at the branch\'s first event, whoever sent it', [
-        { ...prompted('09:55', A), agent_id: 'sub', agent_type: 'general-purpose' }, committed('10:05', A, 'acceptance tests for a'), committed('10:20', A, 'design for a'),
-        committed('10:30', A, 'red for a'), committed('10:40', A, 'green 3 for a'), committed('10:50', A, 'green complete for a'), committed('11:00', A, 'tidy for a'),
-        committed('11:10', A, 'start review of a'), committed('11:25', A, 'review done for a'), committed('11:30', A, 'ship a')],
+        { ...prompted('09:55', FEAT_A), agent_id: 'sub', agent_type: 'general-purpose' }, committed('10:05', FEAT_A, 'acceptance tests for a'), committed('10:20', FEAT_A, 'design for a'),
+        committed('10:30', FEAT_A, 'red for a'), committed('10:40', FEAT_A, 'green 3 for a'), committed('10:50', FEAT_A, 'green complete for a'), committed('11:00', FEAT_A, 'tidy for a'),
+        committed('11:10', FEAT_A, 'start review of a'), committed('11:25', FEAT_A, 'review done for a'), committed('11:30', FEAT_A, 'ship a')],
         [['ACCEPT', 10], ['DESIGN', 15], ['RED', 10], ['GREEN', 20], ['TIDY', 10], ['REVIEW', 25], ['HAND BACK', 5]]],
       ['a sha recorded again later counts only where it was first recorded', [
-        prompted('10:00', A), committed('10:05', A, 'acceptance tests for a', 'x1'), committed('10:20', A, 'design for a', 'x2'),
-        committed('10:45', A, 'design for a', 'x2'), committed('10:50', A, 'red for a', 'x3')],
+        prompted('10:00', FEAT_A), committed('10:05', FEAT_A, 'acceptance tests for a', 'x1'), committed('10:20', FEAT_A, 'design for a', 'x2'),
+        committed('10:45', FEAT_A, 'design for a', 'x2'), committed('10:50', FEAT_A, 'red for a', 'x3')],
         [['ACCEPT', 5], ['DESIGN', 15], ['RED', 30]]],
       ['a commit first recorded on another branch, such as the one the PR was cut from, is not the PR\'s', [
-        committed('09:50', 'main', 'pin x before y', 'm1'), prompted('10:00', A), committed('10:01', A, 'pin x before y', 'm1'),
-        committed('10:05', A, 'acceptance tests for a'), committed('10:20', A, 'design for a')],
+        committed('09:50', 'main', 'pin x before y', 'm1'), prompted('10:00', FEAT_A), committed('10:01', FEAT_A, 'pin x before y', 'm1'),
+        committed('10:05', FEAT_A, 'acceptance tests for a'), committed('10:20', FEAT_A, 'design for a')],
         [['ACCEPT', 5], ['DESIGN', 15]]],
       ['each commit one command made counts', [
-        prompted('10:00', A), committed('10:05', A, 'acceptance tests for a'),
-        { ...committed('10:20', A, 'x'), commits: [{ sha: 'd1', subject: 'slice-tdd: design for a' }, { sha: 'r1', subject: 'slice-tdd: red for a' }, { sha: 'u1', subject: 'slice-tdd: update x for a' }] },
-        committed('10:30', A, 'green complete for a')],
+        prompted('10:00', FEAT_A), committed('10:05', FEAT_A, 'acceptance tests for a'),
+        { ...committed('10:20', FEAT_A, 'x'), commits: [{ sha: 'd1', subject: 'slice-tdd: design for a' }, { sha: 'r1', subject: 'slice-tdd: red for a' }, { sha: 'u1', subject: 'slice-tdd: update x for a' }] },
+        committed('10:30', FEAT_A, 'green complete for a')],
         [['ACCEPT', 5], ['DESIGN', 15], ['RED', 0], ['GREEN', 10]]],
       ['lines appended out of time order count in time order', [
-        committed('10:20', A, 'design for a'), prompted('10:00', A), committed('10:05', A, 'acceptance tests for a')],
+        committed('10:20', FEAT_A, 'design for a'), prompted('10:00', FEAT_A), committed('10:05', FEAT_A, 'acceptance tests for a')],
         [['ACCEPT', 5], ['DESIGN', 15]]],
       ['a commit for a phase already passed changes no phase\'s time', [
-        prompted('10:00', A), committed('10:05', A, 'acceptance tests for a'), committed('10:20', A, 'design for a'), committed('10:30', A, 'red for a'),
-        committed('10:40', A, 'amend — the test was wrong'), committed('10:50', A, 'tidy for a'), committed('10:55', A, 'red for a'),
-        committed('11:00', A, 'review fix — a name'), committed('11:10', A, 'make room for a'), committed('11:20', A, 'hand back a')],
+        prompted('10:00', FEAT_A), committed('10:05', FEAT_A, 'acceptance tests for a'), committed('10:20', FEAT_A, 'design for a'), committed('10:30', FEAT_A, 'red for a'),
+        committed('10:40', FEAT_A, 'amend — the test was wrong'), committed('10:50', FEAT_A, 'tidy for a'), committed('10:55', FEAT_A, 'red for a'),
+        committed('11:00', FEAT_A, 'review fix — a name'), committed('11:10', FEAT_A, 'make room for a'), committed('11:20', FEAT_A, 'hand back a')],
         [['ACCEPT', 5], ['DESIGN', 15], ['RED', 10], ['GREEN', 10], ['TIDY', 10], ['REVIEW', 10], ['HAND BACK', 20]]],
       ['commits that set no phase, and commits that are not slice-tdd\'s, change no phase\'s time', [
-        prompted('10:00', A), committed('10:05', A, 'acceptance tests for a'), committed('10:10', A, 'R7 laid for a'), committed('10:20', A, 'design for a'),
-        committed('10:25', A, 'update the old test for a'), committed('10:30', A, 'pin x'), committed('10:35', A, 'blocked — too big'),
-        plainCommit('10:40', A, 'Add a thing'), committed('10:50', A, 'implement a')],
+        prompted('10:00', FEAT_A), committed('10:05', FEAT_A, 'acceptance tests for a'), committed('10:10', FEAT_A, 'R7 laid for a'), committed('10:20', FEAT_A, 'design for a'),
+        committed('10:25', FEAT_A, 'update the old test for a'), committed('10:30', FEAT_A, 'pin x'), committed('10:35', FEAT_A, 'blocked — too big'),
+        plainCommit('10:40', FEAT_A, 'Add a thing'), committed('10:50', FEAT_A, 'implement a')],
         [['ACCEPT', 5], ['DESIGN', 15], ['IMPLEMENT', 30]]],
     ];
     for (const [what, events, phases] of rows)
@@ -250,7 +251,6 @@ describe('the report', () => {
   });
 
   test('a commit that sets no phase counts in the phase whose ending commit comes next', async t => {
-    const A = 'feat/01-a';
     const counts = (t, events) => reportFor(t, events).prs.map(pr => pr.phases.map(p => [p.phase, p.commits]));
     const demoWithStrays = [...DEMO_TIDY, committed('10:24', DEMO, 'update the old test for x'), plainCommit('10:26', DEMO, 'fix typo')];
     await t.test('an update commit and a plain commit made during TIDY count in TIDY, and the counts sum to the log\'s 7 commits', t => {
@@ -260,21 +260,21 @@ describe('the report', () => {
     });
     const rows = [
       ['one command making design, red and update: the update counts in the phase that ends next', [
-        prompted('10:00', A),
-        { ...committed('10:20', A, 'x'), commits: [{ sha: 'd1', subject: 'slice-tdd: design for a' }, { sha: 'r1', subject: 'slice-tdd: red for a' }, { sha: 'u1', subject: 'slice-tdd: update x for a' }] },
-        committed('10:30', A, 'green complete for a')],
+        prompted('10:00', FEAT_A),
+        { ...committed('10:20', FEAT_A, 'x'), commits: [{ sha: 'd1', subject: 'slice-tdd: design for a' }, { sha: 'r1', subject: 'slice-tdd: red for a' }, { sha: 'u1', subject: 'slice-tdd: update x for a' }] },
+        committed('10:30', FEAT_A, 'green complete for a')],
         [['DESIGN', 1], ['RED', 1], ['GREEN', 2]]],
       ['a commit for a phase already passed counts in the phase that ends next', [
-        prompted('10:00', A), committed('10:05', A, 'tidy for a'), committed('10:10', A, 'red for a'), committed('10:20', A, 'review done for a')],
+        prompted('10:00', FEAT_A), committed('10:05', FEAT_A, 'tidy for a'), committed('10:10', FEAT_A, 'red for a'), committed('10:20', FEAT_A, 'review done for a')],
         [['TIDY', 1], ['REVIEW', 2]]],
       ['commits before the first phase-ending commit count in the first phase', [
-        prompted('10:00', A), plainCommit('10:01', A, 'Add a thing'), committed('10:02', A, 'R7 laid for a'), committed('10:05', A, 'acceptance tests for a')],
+        prompted('10:00', FEAT_A), plainCommit('10:01', FEAT_A, 'Add a thing'), committed('10:02', FEAT_A, 'R7 laid for a'), committed('10:05', FEAT_A, 'acceptance tests for a')],
         [['ACCEPT', 3]]],
       ['a commit after the last phase ends is counted in no phase', [
-        prompted('10:00', A), committed('10:05', A, 'acceptance tests for a'), committed('10:20', A, 'design for a'), plainCommit('10:30', A, 'fix typo')],
+        prompted('10:00', FEAT_A), committed('10:05', FEAT_A, 'acceptance tests for a'), committed('10:20', FEAT_A, 'design for a'), plainCommit('10:30', FEAT_A, 'fix typo')],
         [['ACCEPT', 1], ['DESIGN', 1]]],
       ['ship and hand back both count in HAND BACK', [
-        prompted('10:00', A), committed('10:05', A, 'review done for a'), committed('10:10', A, 'ship a'), committed('10:15', A, 'hand back a')],
+        prompted('10:00', FEAT_A), committed('10:05', FEAT_A, 'review done for a'), committed('10:10', FEAT_A, 'ship a'), committed('10:15', FEAT_A, 'hand back a')],
         [['REVIEW', 1], ['HAND BACK', 2]]],
     ];
     for (const [what, events, phases] of rows)
@@ -391,7 +391,7 @@ describe('the report', () => {
 
   test('a PR the user built by hand shows "by hand" with no figures', t => {
     const data = reportFor(t, [...DEMO_PUBLISHED, prompted('11:30', DEMO_Y), stopped('11:31', DEMO_Y), prompted('13:00', DEMO_Y),
-      { v: 1, t: at('13:01'), event: 'PostToolUse', session: 's', branch: DEMO_Y, tool: 'Bash', command: 'git status --short' },
+      ranBash('13:01', DEMO_Y, 'git status --short'),
       squashed('13:02', DEMO_Y, DEMO), stopped('13:03', DEMO_Y), prompted('13:10', DEMO_Y), published('13:11', DEMO_Y)], 'demo');
     const pr02 = data.prs[1];
     assert.deepEqual([pr02.nn, pr02.byHand, pr02.steps, pr02.phases], ['02', true, [], []]);
@@ -568,6 +568,33 @@ describe('the report', () => {
       });
   });
 
+  const inSession = (session, events) => events.map(e => ({ ...e, session }));
+
+  test('with two sessions on a PR, by hand and round ends read as they do in one', async t => {
+    const X = DEMO, Y = DEMO_Y, FIRST = 'the column names are wrong';
+    const later = inSession('o', [prompted('15:00', Y), stopped('15:05', Y)]);
+    const byHandRows = [
+      ['a by-hand turn with no Stop stays by hand when another session works on the branch later', [
+        ...inSession('b', [prompted('13:00', Y), stopped('13:01', Y), prompted('13:10', Y), plainCommit('13:11', Y, 'wip'), squashed('13:12', Y, X), published('13:13', Y)]),
+        ...later], true],
+      ['commits in one session squashed in another, in a turn with no Stop, are the agent\'s', [
+        ...inSession('a', [prompted('13:00', Y), plainCommit('13:20', Y, 'step'), stopped('13:30', Y)]),
+        ...inSession('b', [prompted('14:00', Y), squashed('14:01', Y, X), published('14:02', Y)]), ...later], false],
+    ];
+    for (const [what, events, byHand] of byHandRows)
+      await t.test(what, t => assert.equal(reportFor(t, events, 'demo').prs[0].byHand === true, byHand));
+    await t.test('an after-publish round in a second session ends at its push, whatever comes later', t => {
+      const pr = reportFor(t, [...DEMO_PUBLISHED, ...inSession('b', [said('13:00', X, SEND_BACK), plainCommit('13:20', X, 'one'), pushed('14:00', X)]),
+        stopped('15:00', X)], 'demo').prs[0];
+      assert.deepEqual(afterPublishOf(pr).rounds.map(r => [r.startedBy, minutes(r), r.commits, r.session]), [[SEND_BACK, 60, 1, 'b']]);
+    });
+    await t.test('a review round in a second session ends at its own Stop, not at the first session\'s later events', t => {
+      const pr = reportFor(t, [...DEMO_BUILD, ...inSession('b', [said('12:05', X, FIRST), plainCommit('12:10', X, 'X works, renamed.'), stopped('12:12', X),
+        prompted('12:40', X), published('12:42', X), stopped('12:43', X)]), prompted('13:00', X), stopped('13:05', X)], 'demo').prs[0];
+      assert.deepEqual(reviewFixesOf(pr).rounds.map(r => [r.startedBy, minutes(r), r.commits, r.session]), [[FIRST, 7, 1, 'b']]);
+    });
+  });
+
   const SPLIT = 'the timing table is unreadable, split it', KEEP_HEADER = 'no, keep the header', BOLD_HEADER = 'no, the header stays bold';
   const SENT_BACK_AT_REVIEW = [...DEMO_BUILD,
     said('12:05', DEMO, SPLIT), stopped('12:15', DEMO), said('12:15', DEMO, KEEP_HEADER), stopped('12:30', DEMO), said('12:30', DEMO, BOLD_HEADER),
@@ -629,10 +656,9 @@ describe('the report', () => {
 
   const onDay13 = time => onDay(13, time);
   const invoked = (when, skill, session) => ({ ...prompted(when, 'main', session), prompt: `/${skill} demo` });
-  const named = (when, files, session) => ({ v: 1, t: at(when), event: 'PostToolUse', session, branch: 'main', tool: 'Bash', command: 'git add -A', files });
-  const SPEC_SESSION = [invoked(onDay13('09:00'), 'feature-spec', 'spec'), named(onDay13('09:01'), ['spec-demo.md'], 'spec'), stopped(onDay13('09:10'), 'main', 'spec'),
+  const SPEC_SESSION = [invoked(onDay13('09:00'), 'feature-spec', 'spec'), filesNamed(onDay13('09:01'), ['spec-demo.md'], 'spec'), stopped(onDay13('09:10'), 'main', 'spec'),
     prompted(onDay13('11:10'), 'main', 'spec'), stopped(onDay13('11:30'), 'main', 'spec')];
-  const PLAN_SESSION = [invoked(onDay13('13:00'), 'slice-plan', 'plan'), named(onDay13('13:01'), ['spec-demo.md'], 'plan'), named(onDay13('13:05'), ['slices-demo.md'], 'plan'),
+  const PLAN_SESSION = [invoked(onDay13('13:00'), 'slice-plan', 'plan'), filesNamed(onDay13('13:01'), ['spec-demo.md'], 'plan'), filesNamed(onDay13('13:05'), ['slices-demo.md'], 'plan'),
     stopped(onDay13('13:15'), 'main', 'plan'), prompted(onDay13('13:45'), 'main', 'plan'), stopped(onDay13('13:50'), 'main', 'plan')];
   const SPEC = step('spec', onDay13('09:00'), onDay13('11:30'), 30 * 60000, 120 * 60000);
   const PLAN = step('plan', onDay13('13:00'), onDay13('13:50'), 20 * 60000, 30 * 60000);
@@ -661,7 +687,7 @@ describe('the report', () => {
   });
 
   test("another feature's spec session does not appear in this feature", t => {
-    const OTHER = [invoked(onDay13('09:30'), 'feature-spec', 'other'), named(onDay13('09:31'), ['spec-other.md'], 'other'), stopped(onDay13('09:45'), 'main', 'other')];
+    const OTHER = [invoked(onDay13('09:30'), 'feature-spec', 'other'), filesNamed(onDay13('09:31'), ['spec-other.md'], 'other'), stopped(onDay13('09:45'), 'main', 'other')];
     const events = [...SPEC_SESSION, ...OTHER, ...PLAN_SESSION, ...DEMO_BUILD];
     assert.deepEqual(specPlanSteps(t, events), [SPEC, PLAN], "other's 15m inside demo's wait leave demo's spec as it was");
     assert.deepEqual(specPlanSteps(t, events, 'other'), [step('spec', onDay13('09:30'), onDay13('09:45'), 15 * 60000, 0)]);
@@ -680,44 +706,44 @@ describe('the report', () => {
     const S = 'one';
     const rows = [
       ['in one session: spec closes before /slice-plan, plan before /slice-loop', [
-        invoked(onDay13('09:00'), 'feature-spec', S), named(onDay13('09:05'), ['spec-demo.md'], S), stopped(onDay13('09:20'), 'main', S),
+        invoked(onDay13('09:00'), 'feature-spec', S), filesNamed(onDay13('09:05'), ['spec-demo.md'], S), stopped(onDay13('09:20'), 'main', S),
         prompted(onDay13('09:50'), 'main', S), stopped(onDay13('10:00'), 'main', S),
-        invoked(onDay13('10:30'), 'slice-plan', S), named(onDay13('10:35'), ['slices-demo.md'], S), stopped(onDay13('10:50'), 'main', S),
+        invoked(onDay13('10:30'), 'slice-plan', S), filesNamed(onDay13('10:35'), ['slices-demo.md'], S), stopped(onDay13('10:50'), 'main', S),
         invoked(onDay13('11:00'), 'slice-loop', S), stopped(onDay13('11:05'), 'main', S)],
         [step('spec', onDay13('09:00'), onDay13('10:00'), 30 * 60000, 30 * 60000), step('plan', onDay13('10:30'), onDay13('10:50'), 20 * 60000, 0)]],
       ['a spec resumed in a second session sums both', [
-        invoked(onDay13('09:00'), 'feature-spec', 'a'), named(onDay13('09:01'), ['spec-demo.md'], 'a'), stopped(onDay13('09:20'), 'main', 'a'),
-        invoked(onDay13('14:00'), 'feature-spec', 'b'), named(onDay13('14:01'), ['spec-demo.md'], 'b'), stopped(onDay13('14:10'), 'main', 'b')],
+        invoked(onDay13('09:00'), 'feature-spec', 'a'), filesNamed(onDay13('09:01'), ['spec-demo.md'], 'a'), stopped(onDay13('09:20'), 'main', 'a'),
+        invoked(onDay13('14:00'), 'feature-spec', 'b'), filesNamed(onDay13('14:01'), ['spec-demo.md'], 'b'), stopped(onDay13('14:10'), 'main', 'b')],
         [step('spec', onDay13('09:00'), onDay13('14:10'), 30 * 60000, 0)]],
       ['a spec of another name counts when one command of the plan session names it beside the plan', [
-        invoked(onDay13('09:00'), 'feature-spec', 'a'), named(onDay13('09:01'), ['spec-csv.md'], 'a'), stopped(onDay13('09:10'), 'main', 'a'),
-        invoked(onDay13('10:00'), 'slice-plan', 'b'), named(onDay13('10:01'), ['spec-csv.md', 'slices-demo.md'], 'b'), stopped(onDay13('10:20'), 'main', 'b')],
+        invoked(onDay13('09:00'), 'feature-spec', 'a'), filesNamed(onDay13('09:01'), ['spec-csv.md'], 'a'), stopped(onDay13('09:10'), 'main', 'a'),
+        invoked(onDay13('10:00'), 'slice-plan', 'b'), filesNamed(onDay13('10:01'), ['spec-csv.md', 'slices-demo.md'], 'b'), stopped(onDay13('10:20'), 'main', 'b')],
         [step('spec', onDay13('09:00'), onDay13('09:10'), 10 * 60000, 0), step('plan', onDay13('10:00'), onDay13('10:20'), 20 * 60000, 0)]],
       ['a spec of another name the plan only looked at is not this feature\'s', [
-        invoked(onDay13('09:00'), 'feature-spec', 'a'), named(onDay13('09:01'), ['spec-csv.md'], 'a'), stopped(onDay13('09:10'), 'main', 'a'),
-        invoked(onDay13('10:00'), 'slice-plan', 'b'), named(onDay13('10:01'), ['spec-csv.md'], 'b'), named(onDay13('10:02'), ['slices-demo.md'], 'b'),
+        invoked(onDay13('09:00'), 'feature-spec', 'a'), filesNamed(onDay13('09:01'), ['spec-csv.md'], 'a'), stopped(onDay13('09:10'), 'main', 'a'),
+        invoked(onDay13('10:00'), 'slice-plan', 'b'), filesNamed(onDay13('10:01'), ['spec-csv.md'], 'b'), filesNamed(onDay13('10:02'), ['slices-demo.md'], 'b'),
         stopped(onDay13('10:20'), 'main', 'b')],
         [step('plan', onDay13('10:00'), onDay13('10:20'), 20 * 60000, 0)]],
       ['a spec of another name named beside the plan outside the plan session is not this feature\'s', [
-        invoked(onDay13('09:00'), 'feature-spec', 'a'), named(onDay13('09:01'), ['spec-csv.md'], 'a'), stopped(onDay13('09:10'), 'main', 'a'),
-        invoked(onDay13('10:00'), 'slice-plan', 'b'), named(onDay13('10:02'), ['slices-demo.md'], 'b'),
-        stopped(onDay13('10:20'), 'main', 'b'), invoked(onDay13('10:30'), 'slice-loop', 'b'), named(onDay13('10:31'), ['spec-csv.md', 'slices-demo.md'], 'b'),
+        invoked(onDay13('09:00'), 'feature-spec', 'a'), filesNamed(onDay13('09:01'), ['spec-csv.md'], 'a'), stopped(onDay13('09:10'), 'main', 'a'),
+        invoked(onDay13('10:00'), 'slice-plan', 'b'), filesNamed(onDay13('10:02'), ['slices-demo.md'], 'b'),
+        stopped(onDay13('10:20'), 'main', 'b'), invoked(onDay13('10:30'), 'slice-loop', 'b'), filesNamed(onDay13('10:31'), ['spec-csv.md', 'slices-demo.md'], 'b'),
         stopped(onDay13('10:40'), 'main', 'b')],
         [step('plan', onDay13('10:00'), onDay13('10:20'), 20 * 60000, 0)]],
       ['a step its session leaves in the same turn ends at the next invocation', [
-        invoked(onDay13('09:00'), 'feature-spec', S), named(onDay13('09:05'), ['spec-demo.md'], S),
-        skillCalled(onDay13('09:10'), 'main', 'slice-plan', S), named(onDay13('09:15'), ['slices-demo.md'], S), stopped(onDay13('09:30'), 'main', S)],
+        invoked(onDay13('09:00'), 'feature-spec', S), filesNamed(onDay13('09:05'), ['spec-demo.md'], S),
+        skillCalled(onDay13('09:10'), 'main', 'slice-plan', S), filesNamed(onDay13('09:15'), ['slices-demo.md'], S), stopped(onDay13('09:30'), 'main', S)],
         [step('spec', onDay13('09:00'), onDay13('09:10'), 10 * 60000, 0), step('plan', onDay13('09:10'), onDay13('09:30'), 20 * 60000, 0)]],
       ['invoking an open step again, typed or by a Skill call, changes nothing', [
         invoked(onDay13('09:00'), 'feature-spec', S), skillCalled(onDay13('09:01'), 'main', 'agent-tools:feature-spec', S),
-        named(onDay13('09:02'), ['spec-demo.md'], S), stopped(onDay13('09:10'), 'main', S),
+        filesNamed(onDay13('09:02'), ['spec-demo.md'], S), stopped(onDay13('09:10'), 'main', S),
         invoked(onDay13('09:40'), 'feature-spec', S), stopped(onDay13('09:50'), 'main', S)],
         [step('spec', onDay13('09:00'), onDay13('09:50'), 20 * 60000, 30 * 60000)]],
       ['a Skill call opens a step as a typed command does; a subagent\'s does not', [
         prompted(onDay13('09:00'), 'main', S), skillCalled(onDay13('09:01'), 'main', 'agent-tools:slice-plan', S),
-        named(onDay13('09:02'), ['slices-demo.md'], S), stopped(onDay13('09:20'), 'main', S),
+        filesNamed(onDay13('09:02'), ['slices-demo.md'], S), stopped(onDay13('09:20'), 'main', S),
         prompted(onDay13('10:00'), 'main', 'c'), { ...skillCalled(onDay13('10:01'), 'main', 'feature-spec', 'c'), agent_id: 'a1' },
-        named(onDay13('10:02'), ['spec-demo.md'], 'c'), stopped(onDay13('10:10'), 'main', 'c')],
+        filesNamed(onDay13('10:02'), ['spec-demo.md'], 'c'), stopped(onDay13('10:10'), 'main', 'c')],
         [step('plan', onDay13('09:01'), onDay13('09:20'), 19 * 60000, 0)]],
     ];
     for (const [what, events, steps] of rows)
@@ -733,9 +759,9 @@ describe('the report', () => {
   test('the feature view lists a feature\'s cycles in order, each with its label and time', t => {
     const ANSWER = 'CSV only';
     const data = reportFor(t, [
-      invoked('08:50', 'feature-spec', 'a'), named('08:51', ['spec-demo.md'], 'a'), stopped('08:55', 'main', 'a'),
+      invoked('08:50', 'feature-spec', 'a'), filesNamed('08:51', ['spec-demo.md'], 'a'), stopped('08:55', 'main', 'a'),
       said(atSecond('09:00', '00'), 'main', ANSWER, 'a'), stopped(atSecond('09:00', '20'), 'main', 'a'),
-      invoked('10:00', 'slice-plan', 'b'), named('10:05', ['slices-demo.md'], 'b'), stopped('10:12', 'main', 'b'),
+      invoked('10:00', 'slice-plan', 'b'), filesNamed('10:05', ['slices-demo.md'], 'b'), stopped('10:12', 'main', 'b'),
       said('11:00', DEMO, 'build PR 01'), skillCalled('11:01', DEMO),
       ...builtThroughSquash(DEMO, [['11:10', 'acceptance tests for x'], ['11:20', 'design for x'], ['11:35', 'hand back x'], ['11:40']]), stopped('11:41', DEMO)], 'demo');
     assert.deepEqual(data.cycles?.map(c => [c.where, c.delivered, c.ms]), [
@@ -752,7 +778,7 @@ describe('the report', () => {
         stopped('10:49', DEMO_C)],
         [cycle('PR 03', 'slice review', '10:02', '10:49', 47 * 60000, 'build PR 03')]],
       ['question: an answer in a spec step', [
-        invoked('08:50', 'feature-spec'), named('08:51', ['spec-demo.md'], 's'), stopped('08:55', 'main'),
+        invoked('08:50', 'feature-spec'), filesNamed('08:51', ['spec-demo.md'], 's'), stopped('08:55', 'main'),
         said(atSecond('09:00', '00'), 'main', 'CSV only'), stopped(atSecond('09:00', '20'), 'main')],
         [cycle('spec', 'question', '08:50', '08:55', 5 * 60000, '/feature-spec demo'),
           cycle('spec', 'question', atSecond('09:00', '00'), atSecond('09:00', '20'), 20000, 'CSV only')]],
@@ -766,7 +792,7 @@ describe('the report', () => {
         [cycle('PR 03', 'question', '10:10', '10:20', 10 * 60000, 'go on')]],
       ['plan to agree: a request ending once the plan file is named', [
         invoked('07:50', 'slice-plan'), stopped('07:51', 'main'),
-        said('08:00', 'main', 'three slices'), named('08:05', ['slices-demo.md'], 's'), stopped('08:12', 'main')],
+        said('08:00', 'main', 'three slices'), filesNamed('08:05', ['slices-demo.md'], 's'), stopped('08:12', 'main')],
         [cycle('plan', 'question', '07:50', '07:51', 60000, '/slice-plan demo'), cycle('plan', 'plan to agree', '08:00', '08:12', 12 * 60000, 'three slices')]],
       ['background work: a Stop while a subagent runs stays inside the cycle', [
         said('10:00', A, 'run it in the background'), ...subagent('10:01', '10:18', A), stopped('10:05', A),
@@ -786,8 +812,8 @@ describe('the report', () => {
         said('13:00', Y, 'drive with me'), skillCalled('13:01', Y, 'navigator'), plainCommit('13:20', Y, 'step'), stopped('13:30', Y)],
         [cycle('PR 01', 'question', '10:00', '10:05', 5 * 60000, 'build PR 01')]],
       ['a plain-text request before the Skill call is still the spec\'s or the plan\'s', [
-        said('09:00', 'main', 'spec the csv export'), skillCalled('09:01', 'main', 'feature-spec'), named('09:02', ['spec-demo.md'], 's'), stopped('09:10', 'main'),
-        said('10:00', 'main', 'now plan it'), skillCalled('10:01', 'main', 'slice-plan'), named('10:05', ['slices-demo.md'], 's'), stopped('10:20', 'main')],
+        said('09:00', 'main', 'spec the csv export'), skillCalled('09:01', 'main', 'feature-spec'), filesNamed('09:02', ['spec-demo.md'], 's'), stopped('09:10', 'main'),
+        said('10:00', 'main', 'now plan it'), skillCalled('10:01', 'main', 'slice-plan'), filesNamed('10:05', ['slices-demo.md'], 's'), stopped('10:20', 'main')],
         [cycle('spec', 'question', '09:00', '09:10', 10 * 60000, 'spec the csv export'),
           cycle('plan', 'plan to agree', '10:00', '10:20', 20 * 60000, 'now plan it')]],
       ['a request on a PR\'s branch that stops off every PR\'s branch stays that PR\'s', [
@@ -804,7 +830,7 @@ describe('the report', () => {
         said('10:00', A, 'build PR 01'), stopped('10:05', A), said('10:10', A, 'and then?')],
         [cycle('PR 01', 'question', '10:00', '10:05', 5 * 60000, 'build PR 01')]],
       ['a cycle in another session during a spec run is not the spec\'s', [
-        invoked('09:00', 'feature-spec', 'a'), named('09:01', ['spec-demo.md'], 'a'), stopped('09:05', 'main', 'a'),
+        invoked('09:00', 'feature-spec', 'a'), filesNamed('09:01', ['spec-demo.md'], 'a'), stopped('09:05', 'main', 'a'),
         said('09:10', 'main', 'unrelated', 'o'), stopped('09:12', 'main', 'o'),
         said('09:20', 'main', 'CSV only', 'a'), stopped('09:30', 'main', 'a')],
         [cycle('spec', 'question', '09:00', '09:05', 5 * 60000, '/feature-spec demo'), cycle('spec', 'question', '09:20', '09:30', 10 * 60000, 'CSV only')]],
@@ -952,10 +978,10 @@ ${ANSWER_BY_KINDS}`);
         [['slice-loop · review fixes', KEEP_HEADER], ['slice-loop · review fixes', BOLD_HEADER]],
         [['review fixes round 1', 'correction', KEEP_HEADER], ['review fixes round 1', 'correction', BOLD_HEADER]]],
       ['spec and plan prompts are placed by run; one between the runs is in neither', [
-        invoked(onDay13('09:00'), 'feature-spec', S), named(onDay13('09:05'), ['spec-demo.md'], S), stopped(onDay13('09:20'), 'main', S),
+        invoked(onDay13('09:00'), 'feature-spec', S), filesNamed(onDay13('09:05'), ['spec-demo.md'], S), stopped(onDay13('09:20'), 'main', S),
         said(onDay13('09:50'), 'main', 'spec wording', S), stopped(onDay13('10:00'), 'main', S),
         said(onDay13('10:20'), 'main', 'between runs', S),
-        invoked(onDay13('10:30'), 'slice-plan', S), named(onDay13('10:35'), ['slices-demo.md'], S), said(onDay13('10:40'), 'main', 'plan wording', S),
+        invoked(onDay13('10:30'), 'slice-plan', S), filesNamed(onDay13('10:35'), ['slices-demo.md'], S), said(onDay13('10:40'), 'main', 'plan wording', S),
         stopped(onDay13('10:50'), 'main', S), invoked(onDay13('11:00'), 'slice-loop', S), stopped(onDay13('11:05'), 'main', S)],
         [['feature-spec', 'spec wording'], ['slice-plan', 'plan wording']], [['spec', 'correction', 'spec wording'], ['plan', 'correction', 'plan wording']]],
     ];
@@ -1161,7 +1187,6 @@ ${ANSWER_BY_KINDS}`);
   const SUBJECT = { ACCEPT: 'acceptance tests for x', DESIGN: 'design for x', 'MAKE ROOM': 'make room for x', RED: 'red for x',
     GREEN: 'green complete for x', TIDY: 'tidy for x', REVIEW: 'review done for x', 'HAND BACK': 'hand back x' };
   const slashed = (when, skill, slug, session) => said(when, 'main', `/${skill} ${slug}`, session);
-  const filesNamed = (when, files, session) => ({ v: 1, t: at(when), event: 'PostToolUse', session, branch: 'main', tool: 'Bash', command: 'git add -A', files });
 
   const MINUTES_BETWEEN_TURNS = 1, HOLD_TURN_MINUTES = 1;
   function featureEvents(slug, { start = '2026-12-14T09:00:00.000Z', spec, plan = 10, prs = [] } = {}) {
@@ -1226,6 +1251,10 @@ ${ANSWER_BY_KINDS}`);
     return { root, log, out, data, page: openPage(data) };
   }
   const rowOf = (data, key, name) => data[key].find(row => row.name === name);
+  const ownPage = (t, events, feature = 'feat') => {
+    const data = reportFor(t, events, feature);
+    return { data, text: openPage(data).text };
+  };
   const figure = (median, max = median) => ({ median, max });
 
   describe('across features', () => {
@@ -1421,19 +1450,15 @@ ${ANSWER_BY_KINDS}`);
     const built = accept => ({ phases: [{ phase: 'ACCEPT', minutes: accept }, { phase: 'DESIGN', minutes: 10 }, { phase: 'RED', minutes: 5 },
       { phase: 'GREEN', minutes: 20 }, { phase: 'HAND BACK', minutes: 5 }], squash: 5, publish: 3 });
     const PR_01 = built(120), PR_02 = built(72), FIXED_52 = { reviews: [{ minutes: 52 }] };
-    const leadOf = (t, events, feature = 'feat') => {
-      const data = reportFor(t, events, feature);
-      return { data, text: openPage(data).text };
-    };
 
     test("a feature's page shows its lead time, the sum of its plan's and its PRs' slice-loop steps, review fixes included", t => {
-      const { data, text } = leadOf(t, featureEvents('feat', { plan: 24, prs: [PR_01, { ...PR_02, ...FIXED_52 }] }));
+      const { data, text } = ownPage(t, featureEvents('feat', { plan: 24, prs: [PR_01, { ...PR_02, ...FIXED_52 }] }));
       assert.deepEqual(data.leadTime, { ms: 364 * MIN });
       assert.match(text, /lead time 6h04m(?! \()/);
     });
 
     test('the spec is left out of lead time, and still shows as its own step', t => {
-      const { data, text } = leadOf(t, featureEvents('feat', { spec: 40, plan: 24, prs: [PR_01, { ...PR_02, ...FIXED_52 }] }));
+      const { data, text } = ownPage(t, featureEvents('feat', { spec: 40, plan: 24, prs: [PR_01, { ...PR_02, ...FIXED_52 }] }));
       assert.equal(data.leadTime?.ms, 364 * MIN);
       assert.match(text, /lead time 6h04m .*spec 40m /);
     });
@@ -1447,31 +1472,31 @@ ${ANSWER_BY_KINDS}`);
       ];
       for (const [what, last] of rows)
         await t.test(what, t => {
-          const { data, text } = leadOf(t, featureEvents('feat', { plan: 24, prs: [PR_01, last] }));
+          const { data, text } = ownPage(t, featureEvents('feat', { plan: 24, prs: [PR_01, last] }));
           assert.deepEqual(data.leadTime, { open: true });
           assert.match(text, /lead time — \(still open\)/);
         });
     });
 
     test('a feature whose plan has cut no PR yet is still open', t => {
-      const { data, text } = leadOf(t, featureEvents('feat', { plan: 24 }));
+      const { data, text } = ownPage(t, featureEvents('feat', { plan: 24 }));
       assert.deepEqual(data.leadTime, { open: true });
       assert.match(text, /lead time — \(still open\)/);
     });
 
     test('a feature still open notes the by-hand PRs its lead time will leave out', t => {
-      const { text } = leadOf(t, featureEvents('feat', { plan: 24, prs: [{ ...built(30), navigator: true }, { ...PR_02, publish: 'held' }] }));
+      const { text } = ownPage(t, featureEvents('feat', { plan: 24, prs: [{ ...built(30), navigator: true }, { ...PR_02, publish: 'held' }] }));
       assert.match(text, /lead time — \(still open\) \(excludes 1 by-hand PR\)/);
     });
 
     test('time two PRs spend at once counts once: an after-publish round on PR 01 while PR 02 builds', t => {
-      const A = 'feat/01-a', B = 'feat/02-b';
-      const { data, text } = leadOf(t, [...featureEvents('feat', { plan: 24 }),
-        prompted('10:00', A), committed('10:20', A, 'acceptance tests for x'), committed('10:30', A, 'hand back x'), squashed('10:35', A, 'main'), stopped('10:36', A),
-        prompted('10:40', A), published('10:42', A), stopped('10:43', A),
+      const B = 'feat/02-b';
+      const { data, text } = ownPage(t, [...featureEvents('feat', { plan: 24 }),
+        prompted('10:00', FEAT_A), committed('10:20', FEAT_A, 'acceptance tests for x'), committed('10:30', FEAT_A, 'hand back x'), squashed('10:35', FEAT_A, 'main'), stopped('10:36', FEAT_A),
+        prompted('10:40', FEAT_A), published('10:42', FEAT_A), stopped('10:43', FEAT_A),
         prompted('11:00', B), committed('11:20', B, 'acceptance tests for x'), stopped('11:21', B),
-        said('11:30', A, 'reviewer says rename x'), plainCommit('11:40', A, 'rename x'), published('11:45', A, ['git push']), stopped('11:46', A),
-        prompted('11:50', B), committed('12:10', B, 'hand back x'), squashed('12:15', B, A), stopped('12:16', B),
+        said('11:30', FEAT_A, 'reviewer says rename x'), plainCommit('11:40', FEAT_A, 'rename x'), published('11:45', FEAT_A, ['git push']), stopped('11:46', FEAT_A),
+        prompted('11:50', B), committed('12:10', B, 'hand back x'), squashed('12:15', B, FEAT_A), stopped('12:16', B),
         prompted('12:20', B), published('12:22', B), stopped('12:23', B)]);
       assert.deepEqual(data.prs.map(pr => pr.steps.map(s => [s.step, s.ms / MIN])), [
         [['build', 30], ['boundary', 5], ['publish', 3], ['after publish', 15]],
@@ -1481,13 +1506,13 @@ ${ANSWER_BY_KINDS}`);
     });
 
     test('a feature with no plan step shows its lead time as —, not as still open', t => {
-      const { data, text } = leadOf(t, DEMO_PUBLISHED, 'demo');
+      const { data, text } = ownPage(t, DEMO_PUBLISHED, 'demo');
       assert.equal(data.leadTime, undefined);
       assert.match(text, /lead time —(?! \()/);
     });
 
     test('a by-hand PR is left out of lead time, and the lead time says so', t => {
-      const { data, text } = leadOf(t, featureEvents('feat', { plan: 24, prs: [PR_01, PR_02, { ...built(30), navigator: true }] }));
+      const { data, text } = ownPage(t, featureEvents('feat', { plan: 24, prs: [PR_01, PR_02, { ...built(30), navigator: true }] }));
       assert.deepEqual(data.leadTime, { ms: 312 * MIN, excludesByHand: 1 });
       assert.match(text, /lead time 5h12m \(excludes 1 by-hand PR\)/);
       assert.match(text, /PR 03 · by hand/);
@@ -1513,6 +1538,169 @@ ${ANSWER_BY_KINDS}`);
       const { data, page } = across(t, [...featureEvents('a', { prs: [{ ...built(10), publish: 'held' }] }), ...featureEvents('b', { prs: [{ ...built(10), squash: 'not yet' }] })]);
       assert.equal(data.leadTime, undefined);
       assert.match(page.text, /lead time plan → merged — spec /);
+    });
+  });
+
+  describe('incomplete data', () => {
+    const S1 = 'crashed', S2 = 'resumed', CRASHED = 'f/02-crash';
+    const on16 = time => onDay(16, time), on17 = time => onDay(17, time);
+    const ran = (when, branch, session) => ranBash(when, branch, 'node --test', { session });
+    const sessionStart = (when, branch, session, source) => ({ v: 1, t: at(when), event: 'SessionStart', session, branch, ...source && { source } });
+    const sessionEnd = (when, branch, session) => ({ v: 1, t: at(when), event: 'SessionEnd', session, branch });
+    const throughGreen = (branch, session) => inSession(session, [prompted(on16('10:00'), branch), committed(on16('10:10'), branch, 'acceptance tests for x'),
+      committed(on16('10:20'), branch, 'design for x'), committed(on16('10:30'), branch, 'red for x'), committed(on16('10:40'), branch, 'green complete for x'),
+      stopped(on16('10:41'), branch), prompted(on16('10:45'), branch)]);
+    const crashMidTidy = branch => [...throughGreen(branch, S1), ran(on16('10:50'), branch, S1)];
+    const finishedFromTidy = (branch, session, { tidy = true } = {}) => inSession(session, [prompted(on17('09:00'), branch),
+      ...tidy ? [committed(on17('09:20'), branch, 'tidy for x')] : [], committed(on17('09:30'), branch, 'start review of x'), stopped(on17('09:35'), branch),
+      prompted(on17('09:40'), branch), committed(on17('09:50'), branch, 'review done for x'), committed(on17('09:55'), branch, 'hand back x'),
+      squashed(on17('10:00'), branch, 'main'), stopped(on17('10:01'), branch), prompted(on17('10:10'), branch), published(on17('10:12'), branch), stopped(on17('10:13'), branch)]);
+    const crashedFeature = options => [...featureEvents('f', { prs: [DONE] }), ...crashMidTidy(CRASHED), ...finishedFromTidy(CRASHED, S2, options)];
+    const tidied = minutes => ({ ...DONE, phases: DONE.phases.flatMap(p => p.phase === 'HAND BACK' ? [{ phase: 'TIDY', minutes }, p] : [p]) });
+    const SIX_WITH_CRASH = [...[['a', 10], ['b', 15], ['c', 18], ['d', 20], ['e', 25]].flatMap(([slug, minutes]) => featureEvents(slug, { prs: [tidied(minutes)] })),
+      ...crashedFeature()];
+    const phaseOf = (pr, name) => pr.phases.find(p => p.phase === name);
+    const assertNothingIncomplete = (data, what) => {
+      const prItems = (data.prs ?? []).flatMap(pr => [...pr.phases, ...pr.steps, ...pr.steps.flatMap(step => step.rounds ?? [])]);
+      const items = [...data.featureSteps, ...data.phases ?? [], ...data.steps ?? [], ...data.cycles, ...prItems, data.leadTime].filter(Boolean);
+      assert.deepEqual(items.filter(item => item.incomplete || item.incompleteCount), [], what);
+    };
+
+    test('six features, one whose PR 02 crashed mid-TIDY: its page reads "TIDY incomplete data", and across features TIDY covers the other five, "(5 of 6 features, 1 incomplete)"', t => {
+      const { root, log, page } = across(t, SIX_WITH_CRASH);
+      assert.match(page.text, /TIDY: median 18m, max 25m \(5 of 6 features, 1 incomplete\)/);
+      const own = openPage(reportOn(root, log, 'f').data).text;
+      assert.match(own.split('PR 02')[1], /TIDY incomplete data /);
+    });
+
+    test('a crashed step reads "incomplete data" with no time', t => {
+      const { data, text } = ownPage(t, crashedFeature(), 'f');
+      const pr02 = data.prs[1];
+      assert.deepEqual(phaseOf(pr02, 'TIDY'), { phase: 'TIDY', start: on16('10:40'), end: on17('09:20'), incomplete: true });
+      assert.deepEqual(pr02.steps[0], { step: 'build', start: on16('10:00'), end: on17('09:55'), incomplete: true }, 'the build the crash fell in is incomplete too');
+      assert.deepEqual([phaseOf(pr02, 'GREEN').ms, phaseOf(pr02, 'GREEN').incomplete], [10 * MIN, undefined], 'the phase before the crash keeps its time');
+      assert.match(text.split('PR 02')[1], /build incomplete data .*GREEN 10m 1 commit .*TIDY incomplete data .*REVIEW 25m /);
+    });
+
+    test('the next phase shows its own time, its waits no longer cancelled by the crashed turn', t => {
+      const review = phaseOf(reportFor(t, crashedFeature(), 'f').prs[1], 'REVIEW');
+      assert.deepEqual([review.ms, review.waitedMs, review.commits, review.incomplete], [25 * MIN, 5 * MIN, 2, undefined]);
+    });
+
+    test('a lost phase commit folds into the next phase, which is marked incomplete', t => {
+      const { data, text } = ownPage(t, crashedFeature({ tidy: false }), 'f');
+      const pr02 = data.prs[1];
+      assert.deepEqual(pr02.phases.map(p => p.phase), ['ACCEPT', 'DESIGN', 'RED', 'GREEN', 'REVIEW', 'HAND BACK']);
+      assert.deepEqual(phaseOf(pr02, 'REVIEW'), { phase: 'REVIEW', start: on16('10:40'), end: on17('09:50'), incomplete: true });
+      assert.match(text.split('PR 02')[1], /REVIEW incomplete data .*HAND BACK 5m /);
+      assert.doesNotMatch(text.split('PR 02')[1], /TIDY/);
+    });
+
+    test('excluded and counted across features: "(5 of 6 features, 1 incomplete)"', t => {
+      const { data } = across(t, SIX_WITH_CRASH);
+      assert.deepEqual(rowOf(data, 'phases', 'TIDY'), { name: 'TIDY', featureCount: 5, ms: figure(18 * MIN, 25 * MIN), commits: figure(1), incompleteCount: 1 });
+      assert.deepEqual(rowOf(data, 'steps', 'build'), { name: 'build', featureCount: 6, ms: figure(55 * MIN, 65 * MIN), incompleteCount: 1 },
+        "f's PR 01 build is complete, but f's PR 02 build is not");
+      assert.equal(rowOf(data, 'phases', 'GREEN').incompleteCount, undefined, 'a row with nothing left out notes nothing');
+    });
+
+    test('a step or lead time whose every sample is incomplete reads — across features, with the count', t => {
+      const { data, page } = across(t, crashedFeature());
+      assert.deepEqual([rowOf(data, 'phases', 'TIDY'), data.leadTime], [{ name: 'TIDY', featureCount: 0, incompleteCount: 1 }, { featureCount: 0, incompleteCount: 1 }]);
+      assert.match(page.text, /plan → merged: — \(0 of 1 feature, 1 incomplete\)/);
+      assert.match(page.text, /TIDY: — \(0 of 1 feature, 1 incomplete\)/);
+    });
+
+    test('a running step is not incomplete', t => {
+      const live = { squash: 'not yet', phases: [{ phase: 'ACCEPT', minutes: 20 }, { phase: 'GREEN', minutes: 100, commits: 2 }] };
+      const events = [...featureEvents('a', { prs: [DONE] }), ...featureEvents('b', { prs: [DONE] }), ...featureEvents('c', { prs: [DONE, live] }).slice(0, -1)];
+      const { root, log, data } = across(t, events);
+      assert.deepEqual([rowOf(data, 'phases', 'GREEN').featureCount, rowOf(data, 'phases', 'GREEN').ms], [3, figure(10 * MIN)], "c's PR 02 GREEN is left out silently");
+      assertNothingIncomplete(data, 'across features');
+      const own = reportOn(root, log, 'c').data;
+      assertNothingIncomplete(own, "c's page");
+      assert.equal(phaseOf(own.prs[1], 'GREEN').ms, 100 * MIN);
+    });
+
+    test('a live build plus a plan run of the same feature in another session marks nothing incomplete', t => {
+      const data = reportFor(t, [...inSession('build', [prompted('10:00', FEAT_A), committed('10:20', FEAT_A, 'acceptance tests for x'), committed('10:40', FEAT_A, 'red for x')]),
+        slashed('11:00', 'slice-plan', 'feat', 'plan'), filesNamed('11:05', ['slices-feat.md'], 'plan'), stopped('11:20', 'main', 'plan')]);
+      assertNothingIncomplete(data);
+      assert.deepEqual(data.prs[0].phases.map(p => [p.phase, minutes(p)]), [['ACCEPT', 20], ['RED', 20]]);
+    });
+
+    test('lead time reads "incomplete data", and is left out across features with incompleteCount: 1', t => {
+      const { root, log, data, page } = across(t, SIX_WITH_CRASH);
+      assert.deepEqual(data.leadTime, { featureCount: 5, ms: figure(76 * MIN, 83 * MIN), incompleteCount: 1 });
+      assert.match(page.text, /plan → merged: median 1h16m, max 1h23m \(5 of 6 features, 1 incomplete\)/);
+      const own = reportOn(root, log, 'f').data;
+      assert.deepEqual(own.leadTime, { incomplete: true });
+      assert.match(openPage(own).text, /lead time incomplete data /);
+    });
+
+    test('a feature from before observability is absent', t => {
+      const { root, log, data } = across(t, featureEvents('a', { prs: [DONE] }));
+      assert.deepEqual(data.features, ['a']);
+      const r = runReport(['old', '--log', log, '--out', path.join(root, 'old')], { cwd: root });
+      assert.equal(r.status, 1);
+      assert.match(r.stderr, /no events for old/);
+      assert.ok(!fs.existsSync(path.join(root, 'old')), 'no page for it');
+    });
+
+    test('compaction mid-step marks nothing', async t => {
+      for (const source of ['compact', undefined])
+        await t.test(`SessionStart ${source ?? 'with no source'}`, t => {
+          const data = reportFor(t, [...throughGreen(FEAT_A, S1), ...inSession(S1, [{ v: 1, t: on16('10:48'), event: 'PreCompact', session: S1, branch: FEAT_A },
+            sessionStart(on16('10:50'), FEAT_A, S1, source), ran(on16('10:55'), FEAT_A, S1), committed(on16('11:00'), FEAT_A, 'tidy for x'), stopped(on16('11:01'), FEAT_A)]),
+            ...inSession(S2, [prompted(on16('11:10'), FEAT_A), stopped(on16('11:12'), FEAT_A)])]);
+          assertNothingIncomplete(data);
+          assert.deepEqual([minutes(phaseOf(data.prs[0], 'TIDY')), phaseOf(data.prs[0], 'TIDY').waitedMs], [16, 4 * MIN]);
+        });
+    });
+
+    test('a clean SessionEnd mid-step marks nothing', t => {
+      const data = reportFor(t, [...throughGreen(CRASHED, S1), ran(on16('10:50'), CRASHED, S1), sessionEnd(on16('10:52'), CRASHED, S1),
+        ...finishedFromTidy(CRASHED, S2)], 'f');
+      assertNothingIncomplete(data);
+      assert.equal(minutes(phaseOf(data.prs[0], 'REVIEW')), 25, 'the SessionEnd closed its turn, so it no longer runs over the next session\'s wait');
+    });
+
+    test('a same-session SessionStart(resume) during an open turn marks the step incomplete', t => {
+      const pr = reportFor(t, [...throughGreen(FEAT_A, S1), ...inSession(S1, [ran(on16('10:50'), FEAT_A, S1), sessionStart(on16('11:30'), FEAT_A, S1, 'resume'),
+        prompted(on16('11:31'), FEAT_A), committed(on16('11:40'), FEAT_A, 'tidy for x'), stopped(on16('11:41'), FEAT_A)])]).prs[0];
+      assert.deepEqual(phaseOf(pr, 'TIDY'), { phase: 'TIDY', start: on16('10:40'), end: on16('11:40'), incomplete: true });
+      assert.equal(phaseOf(pr, 'GREEN').incomplete, undefined);
+    });
+
+    test('a plan run resumed after a crash in its own session reads incomplete, and so does lead time', t => {
+      const { data, text } = ownPage(t, [slashed('09:00', 'slice-plan', 'feat', 'plan'), filesNamed('09:05', ['slices-feat.md'], 'plan'), stopped('09:10', 'main', 'plan'),
+        prompted('09:15', 'main', 'plan'), ran('09:20', 'main', 'plan'), sessionStart('09:50', 'main', 'plan', 'resume'), prompted('09:51', 'main', 'plan'), stopped('10:00', 'main', 'plan'),
+        prompted('11:00', FEAT_A), committed('11:30', FEAT_A, 'hand back x'), squashed('11:35', FEAT_A, 'main'), stopped('11:36', FEAT_A), prompted('11:40', FEAT_A), published('11:42', FEAT_A), stopped('11:43', FEAT_A)]);
+      assert.deepEqual(data.featureSteps, [{ step: 'plan', start: at('09:00'), end: at('10:00'), incomplete: true }]);
+      assert.deepEqual(data.leadTime, { incomplete: true });
+      assert.match(text, /lead time incomplete data .*plan incomplete data /);
+    });
+
+    test('an after-publish round resumed after a crash in its session marks after publish incomplete', t => {
+      const X = DEMO;
+      const pr = reportFor(t, [...DEMO_PUBLISHED, said('13:00', X, SEND_BACK), plainCommit('13:20', X, 'one'), ran('13:25', X, 's'), sessionStart('13:40', X, 's', 'resume'),
+        prompted('13:41', X), pushed('13:50', X), stopped('13:51', X)], 'demo').prs[0];
+      assert.deepEqual(pr.steps.slice(2), [step('publish', '11:06', '11:22', 3 * MIN, 13 * MIN),
+        { step: 'after publish', start: at('13:00'), end: at('13:50'), incomplete: true, unjudged: 1 }], "the resumed round's prompt stays on the step, as on an incomplete phase");
+    });
+
+    test("a crash during a subagent marks nothing whose commit landed before the subagent's last event", t => {
+      const B = CRASHED, sub = event => ({ ...event, agent_id: 'a1' });
+      const pr = reportFor(t, [...inSession(S1, [prompted(on16('10:00'), B), committed(on16('10:10'), B, 'acceptance tests for x'), committed(on16('10:20'), B, 'design for x'),
+        committed(on16('10:30'), B, 'red for x'), ...subagent(on16('10:31'), null, B, 'a1', S1), sub(committed(on16('10:40'), B, 'green complete for x')),
+        sub(ran(on16('10:55'), B, S1))]), ...finishedFromTidy(B, S2)], 'f').prs[0];
+      assert.deepEqual([phaseOf(pr, 'GREEN').ms, phaseOf(pr, 'GREEN').incomplete], [10 * MIN, undefined]);
+      assert.equal(phaseOf(pr, 'TIDY').incomplete, true);
+    });
+
+    test("a crashed session's open subagent no longer cancels the next session's waits", t => {
+      const pr = reportFor(t, [...throughGreen(CRASHED, S1), ...subagent(on16('10:46'), null, CRASHED, 'a1', S1), ...finishedFromTidy(CRASHED, S2)], 'f').prs[0];
+      assert.deepEqual([phaseOf(pr, 'REVIEW').ms, phaseOf(pr, 'REVIEW').waitedMs], [25 * MIN, 5 * MIN]);
     });
   });
 });
@@ -1788,6 +1976,14 @@ describe('the hook', () => {
       assert.equal(bashRan(dir, 'git commit -qm x').status, 0);
       assert.deepEqual(logOf(dir).map(({ t, ...rest }) => rest), [{ v: 1, event: 'PostToolUse', session: 's', branch: 'main', tool: 'Bash', command: 'git commit -qm x' }], dir);
     }
+  });
+
+  test('the hook keeps source on SessionStart lines', t => {
+    const root = scratch(t), dir = repo(path.join(root, 'r'), 'demo/01-x');
+    for (const payload of [{ hook_event_name: 'SessionStart', source: 'resume' }, { hook_event_name: 'SessionStart', source: 'compact' },
+      { hook_event_name: 'Stop', source: 'resume' }])
+      assert.equal(hook({ session_id: 's', cwd: dir, ...payload }).status, 0);
+    assert.deepEqual(logOf(dir).map(line => [line.event, line.source]), [['SessionStart', 'resume'], ['SessionStart', 'compact'], ['Stop', undefined]]);
   });
 
   test('a detached HEAD logs an empty branch', t => {

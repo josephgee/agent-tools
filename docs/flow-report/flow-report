@@ -68,7 +68,8 @@ function acrossReport({ facts, judging, generated }, dir) {
 }
 
 function logFacts(events) {
-  return { events, runs: runsOf(events), cycles: cyclesOf(mainTurns(events).turns), prompts: events.filter(isTypedPrompt) };
+  const { turns } = mainTurns(events), runs = runsOf(events);
+  return { events, runs, cycles: cyclesOf(turns), gaps: crashGapsOf(turns, runs, events), prompts: events.filter(isTypedPrompt) };
 }
 
 function featuresIn(facts) {
@@ -76,17 +77,23 @@ function featuresIn(facts) {
   return [...named].sort().map(feature => featureFacts(feature, facts)).filter(Boolean);
 }
 
-function featureFacts(feature, { events, runs, cycles }) {
-  const { prs, sessionsOf } = prsOf(feature, events), runsByStep = featureRunsOf(feature, runs), featureSteps = featureStepsOf(runsByStep, prs);
+function featureFacts(feature, { events, runs, cycles, gaps }) {
+  const prBranch = prBranchOf(feature);
+  const { prs, sessionsOf } = prsOf(prBranch, events, gaps);
+  const runsByStep = featureRunsOf(feature, runs, gaps.filter(gap => !prBranch.test(gap.branch)));
+  const featureSteps = featureStepsOf(runsByStep, prs);
   if (!prs.length && !featureSteps.length) return undefined;
-  return { feature, prs, sessionsOf, runsByStep, featureSteps, cycles: featureCyclesOf(cycles, prs, runsByStep),
-    leadTime: leadTimeOf(runsByStep.plan, prs) };
+  return {
+    feature, prs, sessionsOf, runsByStep, featureSteps,
+    cycles: featureCyclesOf(cycles, prs, runsByStep), leadTime: leadTimeOf(runsByStep.plan, prs),
+  };
 }
 
 function leadTimeOf(planRuns, prs) {
   if (!planRuns.length) return undefined;
   const agentBuilt = prs.filter(pr => !pr.byHand), byHand = prs.length - agentBuilt.length, excludes = byHand && { excludesByHand: byHand };
-  const publishedAndIdle = pr => pr.steps.some(step => step.step === 'publish') && !pr.steps.some(step => step.running);
+  if ([...planRuns, ...agentBuilt.flatMap(pr => pr.steps)].some(isIncomplete)) return { incomplete: true, ...excludes };
+  const publishedAndIdle = pr => pr.steps.some(step => step.step === 'publish') && !pr.steps.some(step => step.status === 'running');
   if (!prs.length || !agentBuilt.every(publishedAndIdle)) return { open: true, ...excludes };
   const stepWork = pr => pr.steps.flatMap(step => (step.rounds ?? [step]).flatMap(({ working }) => working));
   const work = merged([...planRuns.flatMap(run => run.working), ...agentBuilt.flatMap(stepWork)]);
@@ -102,8 +109,8 @@ function verdictsFor(featuresFound, prompts, judging) {
 
 function pageData({ feature, featureSteps, prs, cycles, leadTime }, verdicts, judgeProblem, generated) {
   const withVerdicts = step => {
-    const { running, working, opener, ...shown } = step;
-    return { ...shown, ...verdicts.get(step) };
+    const { status, working, opener, ...shown } = step;
+    return { ...shown, ...isIncomplete(step) && { incomplete: true }, ...verdicts.get(step) };
   };
   const withRoundVerdicts = step => ({ ...withVerdicts(step), ...step.rounds && { rounds: step.rounds.map(withVerdicts) } });
   return {
@@ -126,17 +133,23 @@ function acrossData(featuresFound, verdicts, judgeProblem, generated) {
 }
 
 function leadTimeAcross(featuresFound) {
-  const closed = featuresFound.map(({ leadTime }) => leadTime).filter(leadTime => leadTime && !leadTime.open);
-  if (!closed.length) return undefined;
+  const leadTimes = featuresFound.map(({ leadTime }) => leadTime).filter(Boolean);
+  const closed = leadTimes.filter(leadTime => !leadTime.open && !leadTime.incomplete);
+  const incompleteCount = leadTimes.filter(leadTime => leadTime.incomplete).length;
+  if (!closed.length && !incompleteCount) return undefined;
   const excludesByHand = closed.reduce((total, leadTime) => total + (leadTime.excludesByHand ?? 0), 0);
-  return { featureCount: closed.length, ms: figureOf(closed.map(({ ms }) => ms)), ...excludesByHand && { excludesByHand } };
+  return {
+    featureCount: closed.length, ...closed.length && { ms: figureOf(closed.map(({ ms }) => ms)) },
+    ...excludesByHand && { excludesByHand }, ...incompleteCount && { incompleteCount },
+  };
 }
 
 function samplesOf({ feature, featureSteps, prs, cycles }, verdicts) {
-  const ended = step => !step.running;
+  const ended = step => step.status !== 'running';
   const tally = (targets, countIn) => targets.reduce((total, target) => total + countIn(verdicts.get(target) ?? {}), 0);
-  const sample = (kind, name, step, verdictTargets = [step]) => ({ kind, name, feature, ms: step.ms, commits: step.commits, rounds: step.rounds?.length,
-    interventions: tally(verdictTargets, v => v.interventions?.length ?? 0), unjudged: tally(verdictTargets, v => v.unjudged ?? 0) });
+  const sample = (kind, name, step, verdictTargets = [step]) => isIncomplete(step) ? { kind, name, feature, incomplete: true }
+    : { kind, name, feature, ms: step.ms, commits: step.commits, rounds: step.rounds?.length,
+      interventions: tally(verdictTargets, v => v.interventions?.length ?? 0), unjudged: tally(verdictTargets, v => v.unjudged ?? 0) };
   return [
     ...featureSteps.filter(ended).map(step => sample('feature step', step.step, step)),
     ...prs.flatMap(pr => [
@@ -146,14 +159,15 @@ function samplesOf({ feature, featureSteps, prs, cycles }, verdicts) {
   ];
 }
 
-function figuresOf(samples) {
+function figuresOf(allSamples) {
+  const samples = allSamples.filter(s => !s.incomplete), incompleteCount = allSamples.length - samples.length;
   const featureCount = list => new Set(list.map(s => s.feature)).size;
   const figureOfField = key => samples.some(s => s[key] !== undefined) ? { [key]: figureOf(samples.map(s => s[key]).filter(v => v !== undefined)) } : {};
   const intervened = samples.filter(s => s.interventions > 0), unjudged = sumOf(samples, 'unjudged');
   return {
     featureCount: featureCount(samples), ...figureOfField('ms'), ...figureOfField('commits'), ...figureOfField('rounds'),
     ...intervened.length && { interventions: { count: sumOf(samples, 'interventions'), features: featureCount(intervened) } },
-    ...unjudged && { unjudged },
+    ...unjudged && { unjudged }, ...incompleteCount && { incompleteCount },
   };
 }
 
@@ -207,28 +221,33 @@ function eachCommitOnceOnItsBranch(events) {
   });
 }
 
-function prsOf(feature, events) {
-  const prBranch = new RegExp(`^${feature.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(\\d+)-(.+)$`);
+function prBranchOf(feature) {
+  return new RegExp(`^${feature.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(\\d+)-(.+)$`);
+}
+
+function prsOf(prBranch, events, gaps) {
   const sessionsOf = new Map();
   const prs = [...groupBy(events.filter(e => prBranch.test(e.branch)), e => e.branch)].map(([branch, prEvents]) => {
     const [, nn, slug] = prBranch.exec(branch);
     const sessions = new Set(prEvents.map(e => e.session));
-    const pr = { nn, slug, branch, start: prEvents[0].t, ...timesOf(branch, prEvents, events, sessions) };
+    const pr = { nn, slug, branch, start: prEvents[0].t, ...timesOf(branch, prEvents, events, sessions, gaps.filter(gap => gap.branch === branch)) };
     sessionsOf.set(pr, sessions);
     return pr;
   }).sort((a, b) => Number(a.nn) - Number(b.nn));
   return { prs, sessionsOf };
 }
 
-function timesOf(branch, prEvents, events, sessions) {
+function timesOf(branch, prEvents, events, sessions, gaps) {
   const { waits, turns } = userWaitsAndTurnsOf(events.filter(e => sessions.has(e.session)));
   const commits = prEvents.flatMap(({ t, commits }) => commits.map(commit => ({ ...commit, t })));
   const reached = phasesOf(prEvents, waits);
   const squash = commits.find(commit => isSquash(commit, reached.at(-1)?.end));
-  const phases = squash ? reached : reached.map((phase, i) => i === reached.length - 1 ? { ...phase, running: true } : phase);
+  const phases = squash ? reached : reached.map((phase, i) => i === reached.length - 1 ? { ...phase, status: 'running' } : phase);
   const pr = { branch, prEvents, events, commits, waits, turns, squash };
   if (isByHand(pr)) return { byHand: true, phases: [], steps: [] };
-  return { phases, steps: loopStepsOf(pr, phases), squashAt: squash && Date.parse(squash.t) };
+  const spansOf = item => item.rounds?.map(round => [new Set([round.session]), round]) ?? [[sessions, item]];
+  const settled = item => spansOf(item).some(([inSessions, span]) => gaps.some(gap => crosses(gap, inSessions, span))) ? untimed(item) : item;
+  return { phases: phases.map(settled), steps: loopStepsOf(pr, phases).map(settled), squashAt: squash && Date.parse(squash.t) };
 }
 
 function groupBy(items, keyOf) {
@@ -243,38 +262,47 @@ function userWaitsAndTurnsOf(sessionEvents) {
 }
 
 function userWaits(events, { waits, turns }) {
-  const working = [...subagentSpans(events, Date.parse(events[events.length - 1].t)), ...turns.map(({ from, to }) => [from, to])];
+  const working = [...subagentSpans(events), ...turns.map(({ from, to }) => [from, to])];
   return merged(waits.flatMap(wait => without(wait, working)));
 }
 
 function mainTurns(events) {
-  const endOfEvents = Date.parse(events[events.length - 1].t);
   const waits = [], turns = [];
-  for (const sessionEvents of groupBy(events.filter(e => e.agent_id === undefined), e => e.session).values()) {
-    const session = waitsAndTurnsOf(sessionEvents, endOfEvents);
+  for (const sessionEvents of groupBy(events, e => e.session).values()) {
+    const session = waitsAndTurnsOf(sessionEvents);
     waits.push(...session.waits);
     turns.push(...session.turns);
   }
   return { waits, turns };
 }
 
-function subagentSpans(events, endOfEvents) {
-  const spans = [], startOf = new Map();
-  for (const { event, t, agent_id } of events) {
-    if (event === 'SubagentStart') startOf.set(agent_id, Date.parse(t));
+function subagentSpans(events) {
+  const spans = [], startOf = new Map(), lastOf = new Map();
+  for (const { event, t, agent_id, session } of events) {
+    lastOf.set(session, Date.parse(t));
+    if (event === 'SubagentStart') startOf.set(agent_id, { start: Date.parse(t), session });
     if (event !== 'SubagentStop' || !startOf.has(agent_id)) continue;
-    spans.push([startOf.get(agent_id), Date.parse(t)]);
+    spans.push([startOf.get(agent_id).start, Date.parse(t)]);
     startOf.delete(agent_id);
   }
-  return [...spans, ...[...startOf.values()].map(start => [start, endOfEvents])];
+  return [...spans, ...[...startOf.values()].map(({ start, session }) => [start, lastOf.get(session)])];
 }
 
-function waitsAndTurnsOf(sessionEvents, endOfEvents) {
+function waitsAndTurnsOf(sessionEvents) {
   const waits = [], turns = [];
-  let turn, stop;
+  let turn, stop, last;
   const opened = opener => ({ from: Date.parse(opener.t), branch: opener.branch, session: opener.session, opener });
+  const endedAtLast = () => ({ to: Date.parse(last.t), endBranch: last.branch });
+  const turnOpen = () => turn !== undefined && stop === undefined;
   for (const e of sessionEvents) {
-    if (e.event === 'Stop') stop = e;
+    const main = e.agent_id === undefined;
+    if (main && isRestart(e) && turnOpen()) {
+      turns.push({ ...turn, ...endedAtLast(), lostUntil: Date.parse(e.t) });
+      turn = undefined;
+    }
+    last = e;
+    if (!main) continue;
+    if (e.event === 'Stop' || (e.event === 'SessionEnd' && turnOpen())) stop = e;
     if (e.event !== 'UserPromptSubmit') continue;
     if (stop === undefined) {
       turn ??= opened(e);
@@ -285,8 +313,12 @@ function waitsAndTurnsOf(sessionEvents, endOfEvents) {
     turn = opened(e);
     stop = undefined;
   }
-  if (turn !== undefined) turns.push({ ...turn, to: stop ? Date.parse(stop.t) : endOfEvents, stop });
+  if (turn !== undefined) turns.push({ ...turn, ...stop ? { to: Date.parse(stop.t) } : endedAtLast(), stop });
   return { waits, turns };
+}
+
+function isRestart({ event, source }) {
+  return event === 'SessionStart' && source !== undefined && source !== 'compact';
 }
 
 function without(span, cuts) {
@@ -362,7 +394,7 @@ function loopStepsOf(pr, phases) {
   const buildEndIso = phases.at(-1)?.end ?? commits.filter(c => !squash || Date.parse(c.t) < squashAt).at(-1)?.t;
   if (buildEndIso === undefined) return [];
   const buildEnd = Date.parse(buildEndIso);
-  const steps = [{ step: 'build', ...spanOf(Date.parse(prEvents[0].t), buildEnd, waits), ...!squash && { running: true } }];
+  const steps = [{ step: 'build', ...spanOf(Date.parse(prEvents[0].t), buildEnd, waits), ...!squash && { status: 'running' } }];
   if (!squash) return steps;
   steps.push({ step: 'boundary', ...spanOf(buildEnd, squashAt, waits) });
   const publish = publishOf(pr);
@@ -410,7 +442,7 @@ function reviewFixesStepOf(pr, publish) {
   const heldSoFromSquash = !publish;
   const span = spanOf(heldSoFromSquash ? squashAt : rounds[0].from, rounds.at(-1).to, pr.waits);
   const figures = timedRounds(pr, rounds);
-  return { step: 'review fixes', ...span, commits: sumOf(figures, 'commits'), rounds: figures, ...heldSoFromSquash && { running: true } };
+  return { step: 'review fixes', ...span, commits: sumOf(figures, 'commits'), rounds: figures, ...heldSoFromSquash && { status: 'running' } };
 }
 
 function approvalOf({ branch, turns }, publish) {
@@ -425,7 +457,7 @@ function afterPublishStepOf(pr, publish) {
   const rounds = timedRounds(pr, spans);
   return { step: 'after publish', start: rounds[0].start, end: rounds.at(-1).end,
     ms: sumOf(rounds, 'ms'), waitedMs: sumOf(rounds, 'waitedMs'), commits: sumOf(rounds, 'commits'), rounds, working: rounds.flatMap(round => round.working),
-    ...spans.at(-1).stop === undefined && { running: true } };
+    ...spans.at(-1).stop === undefined && { status: 'running' } };
 }
 
 function sumOf(rounds, key) {
@@ -501,8 +533,8 @@ function featureStepsOf(runsByStep, prs) {
   const hasEnded = { spec: runsByStep.plan.length > 0, plan: prs.length > 0 };
   return FEATURE_STEPS.map(step => [step, runsByStep[step]]).filter(([, runs]) => runs.length).map(([step, runs]) => ({
     step, start: runs[0].start, end: runs.at(-1).end,
-    ms: runs.reduce((sum, r) => sum + r.ms, 0), waitedMs: runs.reduce((sum, r) => sum + r.waitedMs, 0),
-    ...!hasEnded[step] && { running: true } }));
+    ...runs.some(isIncomplete) ? { status: 'incomplete' } : {
+      ms: runs.reduce((sum, r) => sum + r.ms, 0), waitedMs: runs.reduce((sum, r) => sum + r.waitedMs, 0), ...!hasEnded[step] && { status: 'running' } } }));
 }
 
 function planFileOf(feature) {
@@ -513,14 +545,15 @@ function featureOfPlanFile(file) {
   return file.startsWith(PLAN_PREFIX) && file.endsWith(PLAN_SUFFIX) ? file.slice(PLAN_PREFIX.length, -PLAN_SUFFIX.length) : undefined;
 }
 
-function featureRunsOf(feature, runs) {
+function featureRunsOf(feature, runs, gaps) {
   const plan = planFileOf(feature);
   const commandsNamingPlanIn = run => run.commands.filter(({ files }) => files.includes(plan));
   const plans = runs.filter(r => r.step === 'plan' && commandsNamingPlanIn(r).length).map(r => ({ ...r, planNamedAt: commandsNamingPlanIn(r)[0].at }));
   const specsNamedBesideThePlanInOneCommand = plans.flatMap(commandsNamingPlanIn).flatMap(({ files }) => files).filter(file => file.startsWith('spec-'));
   const specNames = new Set([`spec-${feature}.md`, ...specsNamedBesideThePlanInOneCommand]);
   const specs = runs.filter(r => r.step === 'spec' && r.commands.some(({ files }) => files.some(file => specNames.has(file))));
-  return { spec: specs, plan: plans };
+  const settled = run => gaps.some(gap => gap.step === run.step && crosses(gap, new Set([run.session]), run)) ? { ...run, status: 'incomplete' } : run;
+  return { spec: specs.map(settled), plan: plans.map(settled) };
 }
 
 function runsOf(events) {
@@ -569,6 +602,28 @@ function stepSpansOf({ prs, sessionsOf, featureSteps, runsByStep }) {
   const runSpans = featureSteps.flatMap(step =>
     runsByStep[step.step].map(run => stepSpan(step, FEATURE_STEP_SKILL[step.step], new Set([run.session]), run)));
   return [...prSpans, ...runSpans];
+}
+
+function crashGapsOf(turns, runs, events) {
+  return turns.filter(turn => turn.stop === undefined).flatMap(({ session, from: opened, to: lastSeen, endBranch: branch, lostUntil }) => {
+    const settler = events.find(e => e.branch === branch && e.session !== session && Date.parse(e.t) > lastSeen);
+    const movedPastAt = lostUntil ?? (settler && Date.parse(settler.t));
+    if (movedPastAt === undefined) return [];
+    const run = lostUntil !== undefined && runs.find(r => r.session === session && Date.parse(r.start) <= opened && lastSeen < Date.parse(r.end));
+    return [{ session, lastSeen, movedPastAt, branch, ...run && { step: run.step } }];
+  });
+}
+
+function untimed({ phase, step, start, end }) {
+  return { ...phase === undefined ? { step } : { phase }, start, end, status: 'incomplete' };
+}
+
+function isIncomplete({ status }) {
+  return status === 'incomplete';
+}
+
+function crosses(gap, sessions, { start, end }) {
+  return sessions.has(gap.session) && Date.parse(start) < gap.movedPastAt && gap.lastSeen < Date.parse(end);
 }
 
 function cyclesOf(turns) {

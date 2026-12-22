@@ -53,18 +53,21 @@ const interventionRows = s => {
     s.unjudged > 0 ? `${s.unjudged} unjudged` : ''].filter(Boolean);
   return lines.length ? `<tr class="interventions"><td colspan="4">${lines.map(line => `<div>${line}</div>`).join('')}</td></tr>` : '';
 };
-const phaseRow = p => row(p.phase, toMinute(p.ms), count(p.commits, 'commit', 'commits'), range(p), 'phase') + interventionRows(p);
+const INCOMPLETE = 'incomplete data';
+const incompleteRow = (name, s, kind) => row(name, INCOMPLETE, '', range(s), kind);
+const phaseRow = p => (p.incomplete ? incompleteRow(p.phase, p, 'phase') : row(p.phase, toMinute(p.ms), count(p.commits, 'commit', 'commits'), range(p), 'phase')) + interventionRows(p);
 const stepCount = s => [s.rounds?.length ? count(s.rounds.length, 'round', 'rounds') : '', s.commits !== undefined ? count(s.commits, 'commit', 'commits') : ''].filter(Boolean).join(' · ');
 const roundRow = (r, i) => row(`round ${i + 1}`, toMinute(r.ms), count(r.commits, 'commit', 'commits'), `${range(r)} · started by ${quote(r.startedBy)}`, 'round') + interventionRows(r);
 const roundRows = s => (s.rounds ?? []).map(roundRow).join('');
-const stepRow = (name, s) => s ? row(name, toMinute(s.ms), stepCount(s), range(s), 'step') + roundRows(s) + interventionRows(s) : row(name, '—', '', '', 'step');
+const stepRow = (name, s) => !s ? row(name, '—', '', '', 'step')
+  : (s.incomplete ? incompleteRow(name, s, 'step') : row(name, toMinute(s.ms), stepCount(s), range(s), 'step') + roundRows(s)) + interventionRows(s);
 const cycleRow = c => row(`${c.where} → ${c.delivered}`, toSecond(c.ms), '', `${range(c)} · asked ${quote(c.startedBy)}`, 'cycle');
 const cyclesSection = (cycles, rowOf, note) => cycles?.length ? `<section class="cycles"><h2>cycles</h2><p class="meta">${note}</p><table>${cycles.map(rowOf).join('')}</table></section>` : '';
 const stepRows = pr => STEPS.map(name => stepRow(name, pr.steps?.find(s => s.step === name)) + (name === 'build' ? pr.phases.map(phaseRow).join('') : '')).join('');
 
 const byHandNote = n => n > 0 ? `excludes ${count(n, 'by-hand PR', 'by-hand PRs')}` : '';
 const leadLine = lead => {
-  const time = !lead ? '—' : lead.open ? '— (still open)' : toMinute(lead.ms), note = byHandNote(lead?.excludesByHand);
+  const time = !lead ? '—' : lead.incomplete ? INCOMPLETE : lead.open ? '— (still open)' : toMinute(lead.ms), note = byHandNote(lead?.excludesByHand);
   return `<p class="lead-time">lead time ${time}${note ? ` (${note})` : ''}</p>`;
 };
 const problemLine = data => data.judgeProblem ? `<p class="problem">Some prompts went unjudged: ${esc(data.judgeProblem)}</p>` : '';
@@ -82,16 +85,17 @@ const beyondMedian = (f, max) => f.max !== f.median ? max : '';
 const timeSpread = ms => `median ${toSecond(ms.median)}${beyondMedian(ms, `, max ${toSecond(ms.max)}`)}`;
 const roundSpread = (rounds, ms) => `median ${count(rounds.median, 'round', 'rounds')}, ${toSecond(ms.median)}${beyondMedian(rounds, `; max ${count(rounds.max, 'round', 'rounds')}`)}`;
 const commitSpread = commits => commits ? `median ${count(commits.median, 'commit', 'commits')}${beyondMedian(commits, `, max ${commits.max}`)}` : '';
-const covered = (f, total) => f.featureCount === total ? features(total) : `${f.featureCount} of ${features(total)}`;
+const covered = (f, total) => (f.featureCount === total ? features(total) : `${f.featureCount} of ${features(total)}`) + (f.incompleteCount ? `, ${f.incompleteCount} incomplete` : '');
 const figureNotes = f => [f.interventions ? `${count(f.interventions.count, 'intervention', 'interventions')} in ${f.interventions.features} of ${features(f.featureCount)}` : '',
   f.unjudged > 0 ? `${f.unjudged} unjudged` : '', byHandNote(f.excludesByHand)].filter(Boolean).join(' · ');
 const acrossRow = (name, f, total, kind) => !f ? row(name, '—', '', '', kind)
+  : !f.ms ? row(`${name}:`, `— (${covered(f, total)})`, '', figureNotes(f), kind)
   : row(`${name}:`, `${f.rounds ? roundSpread(f.rounds, f.ms) : timeSpread(f.ms)} (${covered(f, total)})`, commitSpread(f.commits), figureNotes(f), kind);
 const acrossView = data => {
   const total = data.features.length, named = (rows, name) => rows.find(r => r.name === name);
   const stepsWithPhases = STEPS.map(name => acrossRow(name, named(data.steps, name), total, 'step') +
     (name === 'build' ? data.phases.map(p => acrossRow(p.name, p, total, 'phase')).join('') : '')).join('');
-  return `<div class="across"><h1>across features</h1><p class="meta">${features(total)}: each step's running time less time waiting on you, over the features that went through it; a step still running is left out · written ${esc(local(data.generated))}</p>` +
+  return `<div class="across"><h1>across features</h1><p class="meta">${features(total)}: each step's running time less time waiting on you, over the features that went through it; a step still running is left out, and one with incomplete data is left out and counted · written ${esc(local(data.generated))}</p>` +
     problemLine(data) +
     `<section class="features"><h2>features</h2><ul>${data.features.map(f => `<li><a href="${esc(f)}/index.html">${esc(f)}</a></li>`).join('')}</ul></section>` +
     `<section class="lead-time-across"><h2>lead time</h2><table>${acrossRow('plan → merged', data.leadTime, total, 'step')}</table></section>` +

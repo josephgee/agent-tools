@@ -19,12 +19,13 @@ From then on every Claude Code session working in a git repo, or in one of its w
 a line per event to `$(git rev-parse --git-common-dir)/flow-log/events.jsonl`: per repo, shared by
 its worktrees, kept when a worktree is removed, never tracked. Outside a repo it logs nothing. The
 hook prints nothing and always exits 0. A line holds the event, its time, the session and branch,
-a trimmed prompt or command's first line, and for a Bash command mentioning `commit`, the sha and
-subject of each commit it made — the oldest also the ref it was reset onto, if a `reset` sits right
-beneath them, and each the branch it was made on, if a branch cut followed in the same command. A
-Bash command also logs each `git push` or `gh pr create` it starts, on any line: up to 200
-characters of the segment that starts with it, and each `spec-<name>.md` or `slices-<name>.md` it
-names, on any line, by file name. Never tool output.
+a SessionStart's source (`startup`, `resume`, `clear`, `compact` or `fork`), a trimmed prompt or
+command's first line, and for a Bash command mentioning `commit`, the sha and subject of each commit
+it made — the oldest also the ref it was reset onto, if a `reset` sits right beneath them, and each
+the branch it was made on, if a branch cut followed in the same command. A Bash command also logs
+each `git push` or `gh pr create` it starts, on any line: up to 200 characters of the segment that
+starts with it, and each `spec-<name>.md` or `slices-<name>.md` it names, on any line, by file name.
+Never tool output.
 
 ## Read a feature's report
 
@@ -113,6 +114,26 @@ the plan alone. Known limits:
 - a by-hand PR's publish isn't detected, so a feature whose last PR is by hand closes once its
   built PRs publish.
 
+### Incomplete data
+
+A session can crash mid-turn: no Stop and no SessionEnd. The report reads a turn as crashed once
+the log moves past it — the same session starts again with a SessionStart that isn't compaction
+(a resume), or another session acts later on the PR branch the crashed session last worked on. The
+turn's real end lies somewhere between the crashed session's last event, subagents' included, and
+the event that moved past it, so every phase or step whose time spans that gap, in a session it ran
+in, reads `incomplete data` with no time, and so does every step enclosing it: the build, and the
+feature's lead time (`lead time incomplete data`). A phase commit the crash lost folds that phase
+into the next one, which then reads incomplete. Compaction loses nothing (hooks keep firing under
+the same session), a SessionEnd closes its turn at its own time, and a step whose session is still
+live is running, not incomplete. Features run before the hook was installed have no events, so they
+don't appear. Known limits:
+
+- two live sessions on one branch: the quieter one reads as crashed once the other acts;
+- Esc then a resume reads as a crash; Esc then the next prompt stays merged into one turn; Esc then
+  `/clear` is a clean end, since `/clear` fires SessionEnd;
+- a crashed spec or plan run reads as complete, timed to its last event, unless its session resumes
+  and carries on: its time ends where the gap would begin, so nothing outside its session marks it.
+
 ### Cycles
 
 Between spec and plan and the PRs, the page lists the feature's **cycles** in time order: each
@@ -172,17 +193,19 @@ once per feature, each cycle once, grouped by what it delivered — with how man
 through it, "(k of n features)" when not all did. Phases add their commit counts, review fixes and
 after publish their rounds, every step its interventions and how many of those features had any.
 An even count's median is the lower middle sample; a max equal to the median isn't repeated.
-Times past an hour read as `2h10m`, on a feature's page as well. Above spec and plan, **lead time**
-shows as `plan → merged` over the features that have one, noting the by-hand PRs it leaves out.
+Times past an hour read as `2h10m`, on a feature's page as well. A step with incomplete data is
+left out of its figure and counted beside it: `TIDY: median 18m (5 of 6 features, 1 incomplete)`.
+Above spec and plan, **lead time** shows as `plan → merged` over the features that have one, noting
+the by-hand PRs it leaves out.
 
 A step counts once it has ended, so a step still running is left out: a PR's build and its last
 reached phase until the squash, review fixes until publish, after publish until its last round's
 turn stops, the spec until the plan starts, the plan until the feature's first PR branch appears. A
-feature's own page still shows them. Known limit: nothing tells a step still running from one that
-never will end — an abandoned PR's build, a crashed session's last round — so both stay out
-silently. The run across features assumes one feature per session: it places each prompt in the
-smallest step holding it across every feature, so a prompt typed while another feature's plan ran
-in the same session goes to that plan, and that feature's page differs from its own run's.
+feature's own page still shows them. Known limit: a crash is told apart from a step still running
+(see Incomplete data), but abandonment isn't — an abandoned PR's build stays out silently. The run
+across features assumes one feature per session: it places each prompt in the smallest step holding
+it across every feature, so a prompt typed while another feature's plan ran in the same session goes
+to that plan, and that feature's page differs from its own run's.
 
 ## Tests
 
