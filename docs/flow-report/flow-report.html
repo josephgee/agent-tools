@@ -70,7 +70,7 @@ const leadLine = lead => {
   const time = !lead ? '—' : lead.incomplete ? INCOMPLETE : lead.open ? '— (still open)' : toMinute(lead.ms), note = byHandNote(lead?.excludesByHand);
   return `<p class="lead-time">lead time ${time}${note ? ` (${note})` : ''}</p>`;
 };
-const problemLine = data => data.judgeProblem ? `<p class="problem">Some prompts went unjudged: ${esc(data.judgeProblem)}</p>` : '';
+const problemLine = data => data.judgeProblem ? `<p class="problem">Some prompts or cycles went unjudged: ${esc(data.judgeProblem)}</p>` : '';
 const featureView = data =>
   `<h1>${esc(data.feature)}</h1><p class="meta">the spec and plan steps, then each PR's slice-loop steps, slice-tdd's phases inside build: running time less time waiting on you, and each phase's commit count · written ${esc(local(data.generated))}</p>` +
   leadLine(data.leadTime) + problemLine(data) +
