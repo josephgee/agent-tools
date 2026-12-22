@@ -5,9 +5,10 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync, spawnSync } = require('node:child_process');
 
-const USAGE = 'usage: flow-report <feature-slug> [--log FILE] [--out DIR]';
+const USAGE = 'usage: flow-report [<feature-slug>] [--log FILE] [--out DIR]';
 
 const FEATURE_STEPS = ['spec', 'plan'];
+const PLAN_PREFIX = 'slices-', PLAN_SUFFIX = '.md';
 const STEP_OPENED_BY = { 'feature-spec': 'spec', 'slice-plan': 'plan' };
 const FEATURE_STEP_SKILL = Object.fromEntries(Object.entries(STEP_OPENED_BY).map(([skill, step]) => [step, skill]));
 const FEATURE_STEP_DELIVERY = { spec: () => 'question', plan: planDelivery };
@@ -33,32 +34,114 @@ const PHASE_END_SUBJECTS = [
 
 function report({ feature, log, out }) {
   const common = !log || !out ? gitCommonDir() : null;
-  const logFile = logToRead(log, common);
-  const events = eachCommitOnceOnItsBranch(readLog(logFile));
-  const { prs, sessionsOf } = prsOf(feature, events), runsByStep = featureRunsOf(feature, runsOf(events)), featureSteps = featureStepsOf(runsByStep);
-  if (!prs.length && !featureSteps.length) fail(`no events for ${feature} in the log`);
-  const { verdicts, judgeFailed, notSaved } = verdictsOf(stepSpansOf(prs, sessionsOf, featureSteps, runsByStep), events.filter(isTypedPrompt), {
-    judge: process.env.FLOW_REPORT_JUDGE || path.join(__dirname, 'flow-judge'),
-    cacheFile: path.join(path.dirname(logFile.file), 'verdicts.jsonl'),
-  });
-  const judgeProblem = [judgeFailed, notSaved].filter(Boolean).join('; ') || undefined;
-  if (judgeProblem) console.error(`flow-report: some prompts went unjudged: ${judgeProblem}`);
-  const dir = out ?? path.join(common, 'flow-log/report', feature);
-  const cycles = featureCyclesOf(cyclesOf(mainTurns(events).turns), prs, runsByStep);
-  writePage(dir, pageData(feature, featureSteps, prs, cycles, verdicts, judgeProblem));
+  const inputs = reportInputs(log, common);
+  const dir = feature ? featureReport(inputs, feature, out ?? path.join(common, 'flow-log/report', feature))
+    : acrossReport(inputs, out ?? path.join(common, 'flow-log/report'));
   const url = `file://${dir}/index.html`;
   if (!out) spawnSync('cmux', ['browser', 'open', url], { stdio: 'ignore' });
   console.log(`flow-report: ${url}`);
 }
 
-function pageData(feature, featureSteps, prs, cycles, verdicts, judgeProblem) {
-  const withVerdicts = step => ({ ...step, ...verdicts.get(step) });
+function reportInputs(log, common) {
+  const logFile = logToRead(log, common);
+  return {
+    facts: logFacts(eachCommitOnceOnItsBranch(readLog(logFile))),
+    judging: { judge: process.env.FLOW_REPORT_JUDGE || path.join(__dirname, 'flow-judge'), cacheFile: path.join(path.dirname(logFile.file), 'verdicts.jsonl') },
+    generated: new Date().toISOString(),
+  };
+}
+
+function featureReport({ facts, judging, generated }, feature, dir) {
+  const found = featureFacts(feature, facts) ?? fail(`no events for ${feature} in the log`);
+  const { verdicts, judgeProblem } = verdictsFor([found], facts.prompts, judging);
+  writePage(dir, pageData(found, verdicts, judgeProblem, generated));
+  return dir;
+}
+
+function acrossReport({ facts, judging, generated }, dir) {
+  const found = featuresIn(facts);
+  if (!found.length) fail('no features in the log');
+  const { verdicts, judgeProblem } = verdictsFor(found, facts.prompts, judging);
+  for (const featureFound of found) writePage(path.join(dir, featureFound.feature), pageData(featureFound, verdicts, judgeProblem, generated));
+  writePage(dir, acrossData(found, verdicts, judgeProblem, generated));
+  return dir;
+}
+
+function logFacts(events) {
+  return { events, runs: runsOf(events), cycles: cyclesOf(mainTurns(events).turns), prompts: events.filter(isTypedPrompt) };
+}
+
+function featuresIn(facts) {
+  const named = new Set(facts.events.flatMap(e => e.files ?? []).map(featureOfPlanFile).filter(Boolean));
+  return [...named].sort().map(feature => featureFacts(feature, facts)).filter(Boolean);
+}
+
+function featureFacts(feature, { events, runs, cycles }) {
+  const { prs, sessionsOf } = prsOf(feature, events), runsByStep = featureRunsOf(feature, runs), featureSteps = featureStepsOf(runsByStep, prs);
+  if (!prs.length && !featureSteps.length) return undefined;
+  return { feature, prs, sessionsOf, runsByStep, featureSteps, cycles: featureCyclesOf(cycles, prs, runsByStep) };
+}
+
+function verdictsFor(featuresFound, prompts, judging) {
+  const { verdicts, judgeFailed, notSaved } = verdictsOf(featuresFound.flatMap(stepSpansOf), prompts, judging);
+  const judgeProblem = [judgeFailed, notSaved].filter(Boolean).join('; ') || undefined;
+  if (judgeProblem) console.error(`flow-report: some prompts went unjudged: ${judgeProblem}`);
+  return { verdicts, judgeProblem };
+}
+
+function pageData({ feature, featureSteps, prs, cycles }, verdicts, judgeProblem, generated) {
+  const withVerdicts = step => {
+    const { running, ...shown } = step;
+    return { ...shown, ...verdicts.get(step) };
+  };
   const withRoundVerdicts = step => ({ ...withVerdicts(step), ...step.rounds && { rounds: step.rounds.map(withVerdicts) } });
   return {
-    v: 1, feature, generated: new Date().toISOString(), featureSteps: featureSteps.map(withVerdicts), cycles,
+    v: 1, feature, generated, featureSteps: featureSteps.map(withVerdicts), cycles,
     prs: prs.map(pr => ({ ...pr, phases: pr.phases.map(withVerdicts), steps: pr.steps.map(withRoundVerdicts) })),
     ...judgeProblem && { judgeProblem },
   };
+}
+
+function acrossData(featuresFound, verdicts, judgeProblem, generated) {
+  const samples = featuresFound.flatMap(featureFound => samplesOf(featureFound, verdicts));
+  const rowsOf = kind => [...groupBy(samples.filter(s => s.kind === kind), s => s.name)].map(([name, group]) => ({ name, ...figuresOf(group) }));
+  const rank = phase => PHASE_END_SUBJECTS.findIndex(([name]) => name === phase);
+  return {
+    v: 1, generated, features: featuresFound.map(({ feature }) => feature),
+    featureSteps: rowsOf('feature step'), phases: rowsOf('phase').sort((p, q) => rank(p.name) - rank(q.name)),
+    steps: rowsOf('step'), cycles: rowsOf('cycle'),
+    ...judgeProblem && { judgeProblem },
+  };
+}
+
+function samplesOf({ feature, featureSteps, prs, cycles }, verdicts) {
+  const ended = step => !step.running;
+  const tally = (targets, countIn) => targets.reduce((total, target) => total + countIn(verdicts.get(target) ?? {}), 0);
+  const sample = (kind, name, step, verdictTargets = [step]) => ({ kind, name, feature, ms: step.ms, commits: step.commits, rounds: step.rounds?.length,
+    interventions: tally(verdictTargets, v => v.interventions?.length ?? 0), unjudged: tally(verdictTargets, v => v.unjudged ?? 0) });
+  return [
+    ...featureSteps.filter(ended).map(step => sample('feature step', step.step, step)),
+    ...prs.flatMap(pr => [
+      ...pr.phases.filter(ended).map(phase => sample('phase', phase.phase, phase)),
+      ...pr.steps.filter(ended).map(step => sample('step', step.step, step, step.rounds ?? [step]))]),
+    ...cycles.map(cycle => sample('cycle', cycle.delivered, cycle, [])),
+  ];
+}
+
+function figuresOf(samples) {
+  const featureCount = list => new Set(list.map(s => s.feature)).size;
+  const figureOfField = key => samples.some(s => s[key] !== undefined) ? { [key]: figureOf(samples.map(s => s[key]).filter(v => v !== undefined)) } : {};
+  const intervened = samples.filter(s => s.interventions > 0), unjudged = sumOf(samples, 'unjudged');
+  return {
+    featureCount: featureCount(samples), ...figureOfField('ms'), ...figureOfField('commits'), ...figureOfField('rounds'),
+    ...intervened.length && { interventions: { count: sumOf(samples, 'interventions'), features: featureCount(intervened) } },
+    ...unjudged && { unjudged },
+  };
+}
+
+function figureOf(values) {
+  const sorted = values.toSorted((a, b) => a - b);
+  return { median: sorted[(sorted.length - 1) >> 1], max: sorted.at(-1) };
 }
 
 function parseArgs(args) {
@@ -70,7 +153,7 @@ function parseArgs(args) {
     } else if (args[i].startsWith('-')) fail(USAGE);
     else features.push(args[i]);
   }
-  if (features.length !== 1) fail(USAGE);
+  if (features.length > 1) fail(USAGE);
   return { feature: features[0], ...opts };
 }
 
@@ -123,8 +206,9 @@ function prsOf(feature, events) {
 function timesOf(branch, prEvents, events, sessions) {
   const { waits, turns } = userWaitsAndTurnsOf(events.filter(e => sessions.has(e.session)));
   const commits = prEvents.flatMap(({ t, commits }) => commits.map(commit => ({ ...commit, t })));
-  const phases = phasesOf(prEvents, waits);
-  const squash = commits.find(commit => isSquash(commit, phases.at(-1)?.end));
+  const reached = phasesOf(prEvents, waits);
+  const squash = commits.find(commit => isSquash(commit, reached.at(-1)?.end));
+  const phases = squash ? reached : reached.map((phase, i) => i === reached.length - 1 ? { ...phase, running: true } : phase);
   const pr = { branch, prEvents, events, commits, waits, turns, squash };
   if (isByHand(pr)) return { byHand: true, phases: [], steps: [] };
   return { phases, steps: loopStepsOf(pr, phases), squashAt: squash && Date.parse(squash.t) };
@@ -257,7 +341,7 @@ function loopStepsOf(pr, phases) {
   const buildEndIso = phases.at(-1)?.end ?? commits.filter(c => !squash || Date.parse(c.t) < squashAt).at(-1)?.t;
   if (buildEndIso === undefined) return [];
   const buildEnd = Date.parse(buildEndIso);
-  const steps = [{ step: 'build', ...spanOf(Date.parse(prEvents[0].t), buildEnd, waits) }];
+  const steps = [{ step: 'build', ...spanOf(Date.parse(prEvents[0].t), buildEnd, waits), ...!squash && { running: true } }];
   if (!squash) return steps;
   steps.push({ step: 'boundary', ...spanOf(buildEnd, squashAt, waits) });
   const publish = publishOf(pr);
@@ -305,7 +389,7 @@ function reviewFixesStepOf(pr, publish) {
   const heldSoFromSquash = !publish;
   const span = spanOf(heldSoFromSquash ? squashAt : rounds[0].from, rounds.at(-1).to, pr.waits);
   const figures = timedRounds(pr, rounds);
-  return { step: 'review fixes', ...span, commits: sumOf(figures, 'commits'), rounds: figures };
+  return { step: 'review fixes', ...span, commits: sumOf(figures, 'commits'), rounds: figures, ...heldSoFromSquash && { running: true } };
 }
 
 function approvalOf({ branch, turns }, publish) {
@@ -315,10 +399,12 @@ function approvalOf({ branch, turns }, publish) {
 }
 
 function afterPublishStepOf(pr, publish) {
-  const rounds = timedRounds(pr, roundsOf(pr, { after: Date.parse(publish.t), endsRound: afterPublishRoundEnd }));
-  if (!rounds.length) return undefined;
+  const spans = roundsOf(pr, { after: Date.parse(publish.t), endsRound: afterPublishRoundEnd });
+  if (!spans.length) return undefined;
+  const rounds = timedRounds(pr, spans);
   return { step: 'after publish', start: rounds[0].start, end: rounds.at(-1).end,
-    ms: sumOf(rounds, 'ms'), waitedMs: sumOf(rounds, 'waitedMs'), commits: sumOf(rounds, 'commits'), rounds };
+    ms: sumOf(rounds, 'ms'), waitedMs: sumOf(rounds, 'waitedMs'), commits: sumOf(rounds, 'commits'), rounds,
+    ...spans.at(-1).stop === undefined && { running: true } };
 }
 
 function sumOf(rounds, key) {
@@ -395,15 +481,20 @@ function overlapMs(spans, from, to) {
   return spans.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(b, to) - Math.max(a, from)), 0);
 }
 
-function featureStepsOf(runsByStep) {
+function featureStepsOf(runsByStep, prs) {
+  const hasEnded = { spec: runsByStep.plan.length > 0, plan: prs.length > 0 };
   return FEATURE_STEPS.map(step => [step, runsByStep[step]]).filter(([, runs]) => runs.length).map(([step, runs]) => ({
     step, start: runs[0].start, end: runs.at(-1).end,
     ms: runs.reduce((sum, r) => sum + r.ms, 0), waitedMs: runs.reduce((sum, r) => sum + r.waitedMs, 0),
-  }));
+    ...!hasEnded[step] && { running: true } }));
 }
 
 function planFileOf(feature) {
-  return `slices-${feature}.md`;
+  return `${PLAN_PREFIX}${feature}${PLAN_SUFFIX}`;
+}
+
+function featureOfPlanFile(file) {
+  return file.startsWith(PLAN_PREFIX) && file.endsWith(PLAN_SUFFIX) ? file.slice(PLAN_PREFIX.length, -PLAN_SUFFIX.length) : undefined;
 }
 
 function featureRunsOf(feature, runs) {
@@ -452,7 +543,7 @@ function flowSkillOf({ agent_id, tool, skill, event, prompt }) {
   return STEP_CLOSING_SKILLS.has(name) ? name : undefined;
 }
 
-function stepSpansOf(prs, sessionsOf, featureSteps, runsByStep) {
+function stepSpansOf({ prs, sessionsOf, featureSteps, runsByStep }) {
   const stepSpan = (target, label, sessions, { start, end }) => ({ target, label, sessions, from: Date.parse(start), to: Date.parse(end) });
   const loopSpans = (step, label, sessions) => !step.rounds ? [stepSpan(step, label, sessions, step)]
     : step.rounds.map(round => ({ ...stepSpan(round, label, new Set([round.session]), round), opener: round.opener }));
