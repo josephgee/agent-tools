@@ -10,6 +10,8 @@ that skill, dependency-light, and documented in the skill's own `README.md` — 
 into a shared top-level code directory. A tool *you* run, not an agent, lives beside its docs under
 `docs/<tool>/` on the same terms (e.g. `docs/flow-view/`).
 
+The backlog is this repo's GitHub issues; don't keep one in a file.
+
 See `README.md` for what this repo is and how things get installed. This file covers how to work
 within it. Design notes for larger efforts live in `docs/designs/`, and so does the spec of every
 delivered feature built here: once its PRs merge, move the spec there before cleanup deletes the
