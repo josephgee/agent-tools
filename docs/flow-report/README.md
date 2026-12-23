@@ -45,15 +45,15 @@ end of the phase before it (the first, from the branch's first logged event) to 
 commit. A commit counts only on the branch that first recorded it, and a commit for a phase
 already passed moves no phase's end. Beside the time is the phase's commit count: every commit
 recorded after the phase before it ended, up to and including its own last one, so a commit that
-sets no phase counts in the next phase to end, and one after the last phase counts nowhere. A phase's time leaves out the time the agent waited on you: from a
-session's last Stop to your next prompt, less any time a subagent or another session's turn on the
-branch was still working. A Stop followed by a notification from background work the agent started
-(a background command, a Monitor) is no wait, even if that Stop asked you something: the gap up to
-the notification is the agent's time. The page notes that wait
-beside the phase's range.
+sets no phase counts in the next phase to end, and one after the last phase counts nowhere. A phase's time is only the time the agent was working in it: the turns of every session that acted
+on the branch — a prompt to its Stop; a turn Esc'd and closed by a SessionEnd, to its last activity —
+their subagents' runs, and background work the agent started (a background command, a Monitor): a
+Stop followed directly by that work's notification runs on to the notification, even if that Stop
+asked you something. The rest is not running — waits on you, a night between sessions, a session
+open before its first prompt — and the page notes it beside the phase's range.
 
 Each PR also lists slice-loop's steps, slice-tdd's phases inside the first, each with its running
-time, less waits on you:
+time:
 
 - **build** — the branch's first event to the last phase's end (with no slice-tdd phase, its last
   commit before the squash);
@@ -70,7 +70,7 @@ time, less waits on you:
   no-commit round; a push landing a turn after "publish" (a held earlier PR's question, or a red
   fix before approval) makes the "publish" turn a round;
 - **publish** — the squash to the first `gh pr create` after it naming the branch (`--head`, or none
-  from the branch itself), else such a `git push`; its time and its waits leave out review fixes'.
+  from the branch itself), else such a `git push`; its time and its time not running leave out review fixes'.
 - **after publish** — the work you send back once the PR is published, round by round, each round
   with its time, its commits and the prompt that started it. A round opens at your prompt in a turn
   after publish that touches the branch — commits to it, pushes it unforced, or stops on it having
@@ -86,7 +86,7 @@ time, less waits on you:
   PR's time only through publish.
 
 Before the PRs, the page shows the feature's **spec** and **plan** steps, with the same running
-time less waits on you. A step opens when the main session invokes feature-spec or slice-plan — a
+time. A step opens when the main session invokes feature-spec or slice-plan — a
 typed `/feature-spec`, or a Skill call — and closes at that session's last turn end before its next
 such invocation (slice-loop's too), or its last turn end. Invoking the open step again changes
 nothing. A plan step is the feature's when a Bash command in it names `slices-<feature>.md`; a spec
@@ -107,7 +107,7 @@ fixes and publish as absent.
 ### Lead time
 
 Under the title, the page shows the feature's **lead time**, plan to merged: the time its plan step
-and every PR's slice-loop steps were running, less waits on you, with time two of them ran at once
+and every PR's slice-loop steps were running, with time two of them ran at once
 counted once. The spec is left out; it shows only as its own step. The log has no merge, so a
 feature counts as merged once every PR built by the agent is published and no step is running; until
 then it reads `lead time — (still open)`. A feature with no plan step reads `lead time —`. By-hand PRs
@@ -129,12 +129,12 @@ the event that moved past it, so every phase or step whose time spans that gap, 
 in, reads `incomplete data` with no time, and so does every step enclosing it: the build, and the
 feature's lead time (`lead time incomplete data`). A phase commit the crash lost folds that phase
 into the next one, which then reads incomplete. Compaction loses nothing (hooks keep firing under
-the same session), a SessionEnd closes its turn at its own time, and a step whose session is still
+the same session), a SessionEnd closes its turn at its last activity, and a step whose session is still
 live is running, not incomplete. Features run before the hook was installed have no events, so they
 don't appear. Known limits:
 
 - two live sessions on one branch: the quieter one reads as crashed once the other acts;
-- Esc then a resume reads as a crash; Esc then the next prompt stays merged into one turn; Esc then
+- Esc then a resume reads as a crash; Esc then the next prompt stays merged into one turn, the time between counted as running; Esc then
   `/clear` is a clean end, since `/clear` fires SessionEnd;
 - a crashed spec or plan run reads as complete, timed to its last event, unless its session resumes
   and carries on: its time ends where the gap would begin, so nothing outside its session marks it.
@@ -144,7 +144,7 @@ don't appear. Known limits:
 Between spec and plan and the PRs, the page lists the feature's **cycles** in time order: each
 runs from a request you typed (a slash command counts; a harness message doesn't) to the main
 session's last Stop before your next one, so a Stop while background work runs stays inside it.
-Its time is wall-clock, waits included, unlike the steps'. A cycle is a PR's when it stops on the
+Its time is wall-clock, not-running time included, unlike the steps'. A cycle is a PR's when it stops on the
 PR's branch, else when you asked on it; else the spec's or plan's when that step's run in the same
 session holds its Stop; else not the feature's. A by-hand PR's cycles aren't listed, nor is a
 request with no Stop after it. The judge (see Interventions) labels each cycle by its ending Stop's

@@ -39,7 +39,7 @@ const local = iso => { const d = new Date(iso); return `${d.toDateString().slice
 
 const FEATURE_STEPS = ['spec', 'plan'];
 const STEPS = ['build', 'boundary', 'review fixes', 'publish', 'after publish'];
-const range = s => `${esc(local(s.start))} → ${esc(local(s.end))}${s.waitedMs > 0 ? ` · ${toMinute(s.waitedMs)} waiting on you` : ''}`;
+const range = s => `${esc(local(s.start))} → ${esc(local(s.end))}${s.waitedMs > 0 ? ` · ${toMinute(s.waitedMs)} not running` : ''}`;
 const row = (name, time, count, meta, kind) => `<tr class="${kind}"><td>${esc(name)}</td><td class="time">${time}</td><td class="commits">${count}</td><td class="meta">${meta}</td></tr>`;
 const KINDS = [['correction', 'corrections'], ['retry', 'retries'], ['rework', 'rework']];
 const quote = text => { const said = String(text).replace(/\s+/g, ' ').trim(); return `'${esc(said.length > 200 ? `${said.slice(0, 200)}…` : said)}'`; };
@@ -72,10 +72,10 @@ const leadLine = lead => {
 };
 const problemLine = data => data.judgeProblem ? `<p class="problem">Some prompts or cycles went unjudged: ${esc(data.judgeProblem)}</p>` : '';
 const featureView = data =>
-  `<h1>${esc(data.feature)}</h1><p class="meta">the spec and plan steps, then each PR's slice-loop steps, slice-tdd's phases inside build: running time less time waiting on you, and each phase's commit count · written ${esc(local(data.generated))}</p>` +
+  `<h1>${esc(data.feature)}</h1><p class="meta">the spec and plan steps, then each PR's slice-loop steps, slice-tdd's phases inside build: the time the agent was working in each, and each phase's commit count · written ${esc(local(data.generated))}</p>` +
   leadLine(data.leadTime) + problemLine(data) +
   `<section class="feature-steps"><h2>spec and plan</h2><table>${FEATURE_STEPS.map(name => stepRow(name, data.featureSteps?.find(s => s.step === name))).join('')}</table></section>` +
-  cyclesSection(data.cycles, cycleRow, "each request to what it delivered, labelled by what that was: wall-clock time, waits included, unlike the steps' running time") +
+  cyclesSection(data.cycles, cycleRow, "each request to what it delivered, labelled by what that was: wall-clock time, not-running time included, unlike the steps' running time") +
   data.prs.map(pr => `<section class="pr"><h2>PR ${esc(pr.nn)} · ${pr.byHand ? 'by hand · ' : ''}${esc(pr.slug)}</h2>
     <p class="meta">${esc(pr.branch)} · first event ${esc(local(pr.start))}</p>
     ${pr.byHand ? '' : `<table>${stepRows(pr)}</table>`}</section>`).join('');
@@ -95,12 +95,12 @@ const acrossView = data => {
   const total = data.features.length, named = (rows, name) => rows.find(r => r.name === name);
   const stepsWithPhases = STEPS.map(name => acrossRow(name, named(data.steps, name), total, 'step') +
     (name === 'build' ? data.phases.map(p => acrossRow(p.name, p, total, 'phase')).join('') : '')).join('');
-  return `<div class="across"><h1>across features</h1><p class="meta">${features(total)}: each step's running time less time waiting on you, over the features that went through it; a step still running is left out, and one with incomplete data is left out and counted · written ${esc(local(data.generated))}</p>` +
+  return `<div class="across"><h1>across features</h1><p class="meta">${features(total)}: each step's running time, the time the agent was working in it, over the features that went through it; a step still running is left out, and one with incomplete data is left out and counted · written ${esc(local(data.generated))}</p>` +
     problemLine(data) +
     `<section class="features"><h2>features</h2><ul>${data.features.map(f => `<li><a href="${esc(f)}/index.html">${esc(f)}</a></li>`).join('')}</ul></section>` +
     `<section class="lead-time-across"><h2>lead time</h2><table>${acrossRow('plan → merged', data.leadTime, total, 'step')}</table></section>` +
     `<section class="feature-steps"><h2>spec and plan</h2><table>${FEATURE_STEPS.map(name => acrossRow(name, named(data.featureSteps, name), total, 'step')).join('')}</table></section>` +
-    cyclesSection(data.cycles, c => acrossRow(`request → ${c.name}`, c, total, 'cycle'), 'each request to what it delivered: wall-clock time, waits included') +
+    cyclesSection(data.cycles, c => acrossRow(`request → ${c.name}`, c, total, 'cycle'), 'each request to what it delivered: wall-clock time, not-running time included') +
     `<section class="pr"><h2>slice-loop steps, slice-tdd's phases inside build</h2><table>${stepsWithPhases}</table></section></div>`;
 };
 

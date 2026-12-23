@@ -96,6 +96,8 @@ const at = when => when.endsWith('Z') ? when : onDay(14, when);
 const prompted = (when, branch, session = 's') => ({ v: 1, t: at(when), event: 'UserPromptSubmit', session, branch });
 const said = (when, branch, prompt, session = 's') => ({ ...prompted(when, branch, session), prompt });
 const stopped = (when, branch, session = 's') => ({ v: 1, t: at(when), event: 'Stop', session, branch });
+const sessionStart = (when, branch, session = 's', source) => ({ v: 1, t: at(when), event: 'SessionStart', session, branch, ...source && { source } });
+const sessionEnd = (when, branch, session = 's') => ({ v: 1, t: at(when), event: 'SessionEnd', session, branch });
 const stoppedSaying = (when, branch, last_message, session = 's') => ({ ...stopped(when, branch, session), last_message });
 const ranBash = (when, branch, command, { session = 's', ...more } = {}) => ({ v: 1, t: at(when), event: 'PostToolUse', session, branch, tool: 'Bash', command, ...more });
 const committed = (when, branch, subject, sha = `${branch}@${when}`) => ranBash(when, branch, 'git commit -qam x', { commits: [{ sha, subject: `slice-tdd: ${subject}` }] });
@@ -126,7 +128,7 @@ describe('the report', () => {
       [0, 9, 0, 2, 3, 2, 25, 3], [0, 7, 8, 0, 2, 3, 10, 3], [0, 10, 1, 1, 2, 3, 12, 3]]);
   });
 
-  test('on the real feature, phase times drop by the waits on you and only by them', t => {
+  test('on the real feature, phase times drop by the time not running and only by it', t => {
     const { out } = reportOnFixture(t);
     const data = readData(out);
     for (const pr of data.prs)
@@ -154,17 +156,17 @@ describe('the report', () => {
     ...to ? [{ v: 1, t: at(to), event: 'SubagentStop', session, agent_id, agent_type: 'general-purpose', branch }] : []];
 
   const reportFor = (t, events, feature = 'feat') => reportIn(scratch(t), events, feature).data;
-  const phasesFor = (t, events, feature) =>
-    reportFor(t, events, feature).prs.map(pr => ({ pr: `${pr.nn} ${pr.slug}`, phases: pr.phases.map(p => [p.phase, minutes(p)]) }));
+  const phasesIn = data => data.prs.map(pr => ({ pr: `${pr.nn} ${pr.slug}`, phases: pr.phases.map(p => [p.phase, minutes(p)]) }));
+  const phasesFor = (t, events, feature) => phasesIn(reportFor(t, events, feature));
 
   const OVERNIGHT = [prompted('17:30', FEAT_A), stopped('18:00', FEAT_A), prompted(nextDay('09:00'), FEAT_A),
     committed(nextDay('09:05'), FEAT_A, 'design for a'), committed(nextDay('09:30'), FEAT_A, 'tidy for a')];
 
-  test('a phase that waited overnight on you shows its running time, and the wait beside it', t => {
+  test('a phase left overnight shows its running time, and the time not running beside it', t => {
     const data = reportFor(t, OVERNIGHT);
     const design = data.prs[0].phases.find(p => p.phase === 'DESIGN'), tidy = data.prs[0].phases.find(p => p.phase === 'TIDY');
     assert.deepEqual([design.ms, design.waitedMs, tidy.ms, tidy.waitedMs], [35 * 60000, 900 * 60000, 25 * 60000, 0]);
-    assert.match(openPage(data).text, /DESIGN 35m .* · 15h00m waiting on you TIDY 25m /);
+    assert.match(openPage(data).text, /DESIGN 35m .* · 15h00m not running TIDY 25m /);
   });
 
   const MONITOR_EVENT = '<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor "suite finished" fired</summary>\n<event>PASS</event>\n</task-notification>';
@@ -175,21 +177,24 @@ describe('the report', () => {
     assert.match(openPage(data).text, /ACCEPT 25m /);
   });
 
-  test('waits on you are taken out of the phase they fall in', async t => {
+  test('only working time counts in a phase: turns, subagents, and background work until it reports back', async t => {
     const stillWorking = (when, session) => ranBash(when, FEAT_A, 'node --test', { session });
+    const begun = (when, session) => sessionStart(when, FEAT_A, session, 'startup'), ended = (when, session) => sessionEnd(when, FEAT_A, session);
+    const accepted = (when, session) => ({ ...committed(when, FEAT_A, 'acceptance tests for a'), session });
+    const workedTillEnd = [prompted('17:30', FEAT_A, 'A'), stopped('17:55', FEAT_A, 'A'), ended('17:56', 'A')];
     const rows = [
-      ['the agent stopped while its background command ran: not a wait', [...BACKGROUND_RUN, committed('10:25', FEAT_A, 'acceptance tests for a')],
+      ['the agent stopped while its background command ran: running', [...BACKGROUND_RUN, committed('10:25', FEAT_A, 'acceptance tests for a')],
         [['ACCEPT', 25]]],
-      ['the agent stopped while its Monitor watched: not a wait', [
+      ['the agent stopped while its Monitor watched: running', [
         prompted('10:00', FEAT_A), stopped('10:05', FEAT_A), said('10:20', FEAT_A, MONITOR_EVENT), committed('10:25', FEAT_A, 'acceptance tests for a')],
         [['ACCEPT', 25]]],
-      ['once the background work reported back, the next Stop waits on you', [
+      ['once the background work reported back, the time after the next Stop is not running', [
         ...BACKGROUND_RUN, stopped('10:25', FEAT_A), prompted('10:35', FEAT_A), committed('10:40', FEAT_A, 'acceptance tests for a')],
         [['ACCEPT', 30]]],
-      ['a Stop with no background work waits on you', [
+      ['the time after a Stop with no background work is not running', [
         prompted('10:00', FEAT_A), stopped('10:05', FEAT_A), prompted('10:15', FEAT_A), committed('10:20', FEAT_A, 'acceptance tests for a')],
         [['ACCEPT', 10]]],
-      ['you answered before the background work reported back: your wait is taken out, not the agent\'s run after it', [
+      ['you answered before the background work reported back: only the time before your answer is not running', [
         prompted('10:00', FEAT_A), stopped('10:05', FEAT_A), prompted('10:10', FEAT_A), stopped('10:12', FEAT_A), said('10:20', FEAT_A, NOTIFIED),
         committed('10:25', FEAT_A, 'acceptance tests for a')],
         [['ACCEPT', 20]]],
@@ -197,10 +202,10 @@ describe('the report', () => {
         prompted('10:00', FEAT_A), stoppedSaying('10:05', FEAT_A, 'Keep the timezone column?'), said('10:20', FEAT_A, NOTIFIED), stopped('10:22', FEAT_A),
         prompted('10:30', FEAT_A), committed('10:35', FEAT_A, 'acceptance tests for a')],
         [['ACCEPT', 27]]],
-      ['a wait while a subagent is still working is taken out only after it stops', [
+      ['a Stop while a subagent is still working is running until the subagent stops', [
         prompted('10:00', FEAT_A), ...subagent('10:05', '10:20', FEAT_A), stopped('10:06', FEAT_A), prompted('10:30', FEAT_A), committed('10:40', FEAT_A, 'design for a')],
         [['DESIGN', 30]]],
-      ['the wait starts at the last Stop before the prompt', [
+      ['the time not running starts at the last Stop before the prompt', [
         prompted('10:00', FEAT_A), ...subagent('10:04', '10:20', FEAT_A), stopped('10:05', FEAT_A), stopped('10:25', FEAT_A), prompted('10:30', FEAT_A), committed('10:40', FEAT_A, 'design for a')],
         [['DESIGN', 35]]],
       ['a second prompt with no Stop between adds nothing', [
@@ -209,29 +214,48 @@ describe('the report', () => {
       ['a SubagentStop with no SubagentStart is passed over', [
         prompted('10:00', FEAT_A), stopped('10:05', FEAT_A), ...subagent(null, '10:10', FEAT_A, 'lost'), prompted('10:30', FEAT_A), committed('10:40', FEAT_A, 'design for a')],
         [['DESIGN', 15]]],
-      ['a wait in a session with no event on the branch takes nothing', [
-        prompted('10:00', FEAT_A), stopped('10:01', FEAT_A), stopped('10:05', 'main', 'o'), prompted('10:15', 'main', 'o'), committed('10:20', FEAT_A, 'design for a')],
-        [['DESIGN', 20]]],
-      ['another session\'s turn on the branch, up to its last Stop, is not a wait', [
+      ['a session with no event on the branch adds no running time', [
+        prompted('10:00', FEAT_A), stopped('10:01', FEAT_A), prompted('10:02', 'main', 'o'), stopped('10:12', 'main', 'o'), prompted('10:15', FEAT_A), committed('10:20', FEAT_A, 'design for a')],
+        [['DESIGN', 6]]],
+      ['another session\'s turn on the branch, up to its last Stop, is running', [
         prompted('09:50', FEAT_A), stopped('10:00', FEAT_A), prompted('10:10', FEAT_A, 'b'), stopped('10:20', FEAT_A, 'b'), stopped('10:40', FEAT_A, 'b'),
         prompted('10:50', FEAT_A), committed('11:00', FEAT_A, 'design for a')],
         [['DESIGN', 50]]],
-      ['another session\'s turn that never stops keeps the wait running', [
+      ['another session\'s turn that never stops runs to its last event', [
         prompted('09:50', FEAT_A), stopped('10:00', FEAT_A), prompted('10:10', FEAT_A, 'b'), prompted('10:50', FEAT_A), committed('11:00', FEAT_A, 'design for a'), stillWorking('11:00', 'b')],
         [['DESIGN', 60]]],
-      ['two sessions waiting at once are taken out once', [
+      ['time two sessions spend not running at once counts once', [
         prompted('09:50', FEAT_A), prompted('09:55', FEAT_A, 'b'), stopped('10:00', FEAT_A), stopped('10:00', FEAT_A, 'b'), prompted('10:30', FEAT_A), prompted('10:30', FEAT_A, 'b'),
         committed('10:40', FEAT_A, 'design for a'), stillWorking('10:40', 'b')],
         [['DESIGN', 20]]],
+      ["time between a session's clean end and the next session's work is not running", [
+        ...workedTillEnd, begun(nextDay('09:00'), 'C'), prompted(nextDay('09:00'), FEAT_A, 'C'), accepted(nextDay('09:25'), 'C')],
+        [['ACCEPT', 50]], 905],
+      ['a session opened before its first prompt adds nothing until the prompt', [
+        ...workedTillEnd, begun(nextDay('07:00'), 'C'), prompted(nextDay('09:00'), FEAT_A, 'C'), accepted(nextDay('09:25'), 'C')],
+        [['ACCEPT', 50]], 905],
+      ['a turn interrupted with Esc and left alone counts only to its last activity', [
+        prompted('10:00', FEAT_A, 'A'), ranBash('10:10', FEAT_A, 'node --test', { session: 'A' }), ended('11:10', 'A'),
+        prompted('12:00', FEAT_A, 'C'), accepted('12:05', 'C')],
+        [['ACCEPT', 15]], 110],
+      ["another session's work on the branch counts, even while this one is not running", [
+        ...workedTillEnd, prompted('20:00', FEAT_A, 'B'), stopped('20:20', FEAT_A, 'B'), ended('20:21', 'B'),
+        prompted(nextDay('09:00'), FEAT_A, 'C'), accepted(nextDay('09:25'), 'C')],
+        [['ACCEPT', 70]], 885],
     ];
-    for (const [what, events, phases] of rows)
-      await t.test(what, t => assert.deepEqual(phasesFor(t, events), [{ pr: '01 a', phases }]));
+    for (const [what, events, phases, notRunning] of rows)
+      await t.test(what, t => {
+        const data = reportFor(t, events);
+        assert.deepEqual(phasesIn(data), [{ pr: '01 a', phases }]);
+        if (notRunning !== undefined) assert.equal(data.prs[0].phases[0].waitedMs, notRunning * 60000);
+      });
   });
 
   test('phases come from the commits the hook recorded, each timed from the end of the phase before it', async t => {
+    const sessionTurnBegunOnMain = prompted('09:50', 'main');
     const rows = [
       ['each phase ends at its last commit; the first starts at the branch\'s first event, whoever sent it', [
-        { ...prompted('09:55', FEAT_A), agent_id: 'sub', agent_type: 'general-purpose' }, committed('10:05', FEAT_A, 'acceptance tests for a'), committed('10:20', FEAT_A, 'design for a'),
+        sessionTurnBegunOnMain, { ...prompted('09:55', FEAT_A), agent_id: 'sub', agent_type: 'general-purpose' }, committed('10:05', FEAT_A, 'acceptance tests for a'), committed('10:20', FEAT_A, 'design for a'),
         committed('10:30', FEAT_A, 'red for a'), committed('10:40', FEAT_A, 'green 3 for a'), committed('10:50', FEAT_A, 'green complete for a'), committed('11:00', FEAT_A, 'tidy for a'),
         committed('11:10', FEAT_A, 'start review of a'), committed('11:25', FEAT_A, 'review done for a'), committed('11:30', FEAT_A, 'ship a')],
         [['ACCEPT', 10], ['DESIGN', 15], ['RED', 10], ['GREEN', 20], ['TIDY', 10], ['REVIEW', 25], ['HAND BACK', 5]]],
@@ -391,7 +415,7 @@ describe('the report', () => {
     assert.match(openPage(data).text, /review fixes 31m 2 rounds · 2 commits /);
   });
 
-  test("a wait on the user at the review stop is in no loop step's time", t => {
+  test("the time not running at the review stop is in no loop step's time", t => {
     const data = reportFor(t, [prompted('17:00', DEMO), committed('17:50', DEMO, 'hand back x'), squashed('17:55', DEMO, 'main'), stopped('18:00', DEMO),
       prompted(nextDay('09:00'), DEMO), published(nextDay('09:03'), DEMO), stopped(nextDay('09:04'), DEMO)], 'demo');
     const pr = data.prs[0];
@@ -701,7 +725,7 @@ describe('the report', () => {
     assert.match(openPage(data).text, /spec 30m .*plan 20m .*PR 01 /);
   });
 
-  test('the plan step shows its running time, its wait at the alignment gate left out', t => {
+  test('the plan step shows its running time, the time not running at the alignment gate left out', t => {
     const data = reportFor(t, [...SPEC_SESSION, ...PLAN_SESSION, ...DEMO_BUILD], 'demo');
     assert.deepEqual(data.featureSteps[1], PLAN);
     assert.match(openPage(data).text, /plan 20m /);
@@ -805,6 +829,7 @@ describe('the report', () => {
     assert.deepEqual(data.cycles?.map(c => [c.where, c.delivered, c.ms]), [
       ['spec', 'question', 5 * 60000], ['spec', 'question', 20000], ['plan', 'plan to agree', 12 * 60000], ['PR 01', 'slice review', 41 * 60000]]);
     assert.match(openPage(data).text, /spec → question 5m .*spec → question 20s .*plan → plan to agree 12m .*PR 01 → slice review 41m .*PR 01 · /);
+    assert.match(openPage(data).text, /wall-clock time, not-running time included, unlike the steps' running time/);
   });
 
   test('a cycle runs from a request to the Stop it ends at', async t => {
@@ -847,6 +872,9 @@ describe('the report', () => {
         said('09:00', 'main', 'what next?'), stopped('09:01', 'main'), said('09:10', 'other/01-z', 'fix z'), stopped('09:20', 'other/01-z'),
         said('10:00', A, 'build PR 01'), stopped('10:05', A)],
         [cycle('PR 01', '10:00', '10:05', 5 * 60000, 'build PR 01')]],
+      ['a request closed by its session\'s end ends at its last activity', [
+        said('10:00', A, 'build PR 01'), ranBash('10:10', A, 'node --test'), sessionEnd('11:10', A)],
+        [cycle('PR 01', '10:00', '10:10', 10 * 60000, 'build PR 01')]],
       ['a request with no Stop after it is not listed', [
         said('10:00', A, 'build PR 01'), stopped('10:05', A), said('10:10', A, 'and then?')],
         [cycle('PR 01', '10:00', '10:05', 5 * 60000, 'build PR 01')]],
@@ -1394,6 +1422,7 @@ ${ANSWER_BY_KINDS}`);
       const accept = rowOf(data, 'phases', 'ACCEPT');
       assert.deepEqual([accept.featureCount, accept.ms], [3, figure(22 * MIN, 51 * MIN)]);
       assert.match(page.text, /ACCEPT: median 22m, max 51m \(3 features\)/);
+      assert.match(page.text, /each step's running time, the time the agent was working in it, over the features that went through it/);
       const FIGURES = [['featureSteps', 'spec', 30, 40], ['featureSteps', 'plan', 18, 25], ['steps', 'build', 27, 56], ['steps', 'boundary', 6, 9]];
       for (const [key, name, median, max] of FIGURES) {
         assert.deepEqual([rowOf(data, key, name).featureCount, rowOf(data, key, name).ms], [3, figure(median * MIN, max * MIN)], name);
@@ -1432,6 +1461,7 @@ ${ANSWER_BY_KINDS}`);
       const review = rowOf(data, 'cycles', 'slice review');
       assert.deepEqual([review.featureCount, review.ms], [3, figure(41 * MIN, 130 * MIN)]);
       assert.match(page.text, /request → slice review: median 41m, max 2h10m/);
+      assert.match(page.text, /each request to what it delivered: wall-clock time, not-running time included/);
     });
 
     test('across features, cycle rows group by the judged label', t => {
@@ -1664,8 +1694,6 @@ ${ANSWER_BY_KINDS}`);
     const S1 = 'crashed', S2 = 'resumed', CRASHED = 'f/02-crash';
     const on16 = time => onDay(16, time), on17 = time => onDay(17, time);
     const ran = (when, branch, session) => ranBash(when, branch, 'node --test', { session });
-    const sessionStart = (when, branch, session, source) => ({ v: 1, t: at(when), event: 'SessionStart', session, branch, ...source && { source } });
-    const sessionEnd = (when, branch, session) => ({ v: 1, t: at(when), event: 'SessionEnd', session, branch });
     const throughGreen = (branch, session) => inSession(session, [prompted(on16('10:00'), branch), committed(on16('10:10'), branch, 'acceptance tests for x'),
       committed(on16('10:20'), branch, 'design for x'), committed(on16('10:30'), branch, 'red for x'), committed(on16('10:40'), branch, 'green complete for x'),
       stopped(on16('10:41'), branch), prompted(on16('10:45'), branch)]);
@@ -1701,7 +1729,7 @@ ${ANSWER_BY_KINDS}`);
       assert.match(text.split('PR 02')[1], /build incomplete data .*GREEN 10m 1 commit .*TIDY incomplete data .*REVIEW 25m /);
     });
 
-    test('the next phase shows its own time, its waits no longer cancelled by the crashed turn', t => {
+    test('the next phase shows its own time, its time not running no longer cancelled by the crashed turn', t => {
       const review = phaseOf(reportFor(t, crashedFeature(), 'f').prs[1], 'REVIEW');
       assert.deepEqual([review.ms, review.waitedMs, review.commits, review.incomplete], [25 * MIN, 5 * MIN, 2, undefined]);
     });
@@ -1817,7 +1845,7 @@ ${ANSWER_BY_KINDS}`);
       assert.equal(phaseOf(pr, 'TIDY').incomplete, true);
     });
 
-    test("a crashed session's open subagent no longer cancels the next session's waits", t => {
+    test("a crashed session's open subagent no longer runs over the next session's time not running", t => {
       const pr = reportFor(t, [...throughGreen(CRASHED, S1), ...subagent(on16('10:46'), null, CRASHED, 'a1', S1), ...finishedFromTidy(CRASHED, S2)], 'f').prs[0];
       assert.deepEqual([phaseOf(pr, 'REVIEW').ms, phaseOf(pr, 'REVIEW').waitedMs], [25 * MIN, 5 * MIN]);
     });
@@ -1841,14 +1869,14 @@ describe('the page', () => {
     assert.match(page.text, /ACCEPT 25m 1 commit Dec 14 09:05 → Dec 14 09:30 DESIGN 28m 3 commits Dec 14 09:30 → Dec 14 09:58 .*HAND BACK 0m 2 commits /);
   });
 
-  test("a phase's time is its running time, with the time it waited on you beside its range", () => {
+  test("a phase's time is its running time, with the time not running beside its range", () => {
     const page = openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [
       { nn: '01', slug: 'a', branch: 'feat/01-a', start: local(9, 5), phases: [
         { phase: 'ACCEPT', start: local(9, 5), end: local(9, 30), ms: 25 * 60000, waitedMs: 0, commits: 1 },
         { phase: 'DESIGN', start: local(9, 30), end: local(9, 58), ms: 12 * 60000 + 1, waitedMs: 15 * 60000 + 59999, commits: 1 },
         { phase: 'TIDY', start: local(9, 58), end: local(10, 0), ms: 2 * 60000, commits: 4 }] }] });
-    assert.match(page.text, /running time less time waiting on you, and each phase's commit count · written/);
-    assert.match(page.text, /ACCEPT 25m 1 commit Dec 14 09:05 → Dec 14 09:30 DESIGN 12m 1 commit Dec 14 09:30 → Dec 14 09:58 · 15m waiting on you TIDY 2m 4 commits Dec 14 09:58 → Dec 14 10:00 boundary — review fixes — publish — after publish — ?$/);
+    assert.match(page.text, /the time the agent was working in each, and each phase's commit count · written/);
+    assert.match(page.text, /ACCEPT 25m 1 commit Dec 14 09:05 → Dec 14 09:30 DESIGN 12m 1 commit Dec 14 09:30 → Dec 14 09:58 · 15m not running TIDY 2m 4 commits Dec 14 09:58 → Dec 14 10:00 boundary — review fixes — publish — after publish — ?$/);
   });
   test("each PR lists its loop steps with slice-tdd's phases inside build, an absent step as —, and a by-hand PR with no figures", () => {
     const page = openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [
@@ -1859,7 +1887,7 @@ describe('the page', () => {
           { step: 'review fixes', start: local(9, 30), end: local(9, 41), ms: 11 * 60000, waitedMs: 0, commits: 1,
             rounds: [{ start: local(9, 30), end: local(9, 41), ms: 11 * 60000, waitedMs: 0, commits: 1, startedBy: 'fix it', session: 's' }] }] },
       { nn: '02', slug: 'b', branch: 'feat/02-b', start: local(10, 0), byHand: true, phases: [], steps: [] }] });
-    assert.match(page.text, /each PR's slice-loop steps, slice-tdd's phases inside build: running time less time waiting on you, and each phase's commit count · written/);
+    assert.match(page.text, /each PR's slice-loop steps, slice-tdd's phases inside build: the time the agent was working in each, and each phase's commit count · written/);
     assert.match(page.text, /build 20m Dec 14 09:00 → Dec 14 09:20 ACCEPT 20m 1 commit .*boundary 6m .*review fixes 11m 1 round(?!s) .*publish — /);
     assert.match(page.text, /PR 02 · by hand · b /);
     assert.doesNotMatch(page.text.split('PR 02')[1], /\d+m\b/);
@@ -1868,7 +1896,7 @@ describe('the page', () => {
     const PR = { nn: '01', slug: 'a', branch: 'feat/01-a', start: local(11, 0), phases: [], steps: [] };
     const page = openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [PR],
       featureSteps: [{ step: 'plan', start: local(9, 0), end: local(9, 50), ms: 20 * 60000 + 59999, waitedMs: 30 * 60000 }] });
-    assert.match(page.text, /spec — plan 20m Dec 14 09:00 → Dec 14 09:50 · 30m waiting on you .*PR 01 /);
+    assert.match(page.text, /spec — plan 20m Dec 14 09:00 → Dec 14 09:50 · 30m not running .*PR 01 /);
     assert.match(openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [PR] }).text, /spec — plan — .*PR 01 /);
   });
   test('under each step the page lists its interventions by kind, its unjudged prompts, and what went wrong with the judge', () => {

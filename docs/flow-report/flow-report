@@ -240,12 +240,12 @@ function prsOf(prBranch, events, gaps) {
 }
 
 function timesOf(branch, prEvents, events, sessions, gaps) {
-  const { waits, turns } = userWaitsAndTurnsOf(events.filter(e => sessions.has(e.session)));
+  const { workSpans, turns } = workOf(events.filter(e => sessions.has(e.session)));
   const commits = prEvents.flatMap(({ t, commits }) => commits.map(commit => ({ ...commit, t })));
-  const reached = phasesOf(prEvents, waits);
+  const reached = phasesOf(prEvents, workSpans);
   const squash = commits.find(commit => isSquash(commit, reached.at(-1)?.end));
   const phases = squash ? reached : reached.map((phase, i) => i === reached.length - 1 ? { ...phase, status: 'running' } : phase);
-  const pr = { branch, prEvents, events, commits, waits, turns, squash };
+  const pr = { branch, prEvents, events, commits, workSpans, turns, squash };
   if (isByHand(pr)) return { byHand: true, phases: [], steps: [] };
   const spansOf = item => item.rounds?.map(round => [new Set([round.session]), round]) ?? [[sessions, item]];
   const settled = item => spansOf(item).some(([inSessions, span]) => gaps.some(gap => crosses(gap, inSessions, span))) ? untimed(item) : item;
@@ -258,24 +258,19 @@ function groupBy(items, keyOf) {
   return groups;
 }
 
-function userWaitsAndTurnsOf(sessionEvents) {
-  const main = mainTurns(sessionEvents);
-  return { waits: userWaits(sessionEvents, main), turns: main.turns };
-}
-
-function userWaits(events, { waits, turns }) {
-  const working = [...subagentSpans(events), ...turns.map(({ from, to }) => [from, to])];
-  return merged(waits.flatMap(wait => without(wait, working)));
+function workOf(events) {
+  const { turns, background } = mainTurns(events);
+  return { turns, workSpans: merged([...turns.map(({ from, to }) => [from, to]), ...background, ...subagentSpans(events)]) };
 }
 
 function mainTurns(events) {
-  const waits = [], turns = [];
+  const turns = [], background = [];
   for (const sessionEvents of groupBy(events, e => e.session).values()) {
-    const session = waitsAndTurnsOf(sessionEvents);
-    waits.push(...session.waits);
+    const session = turnsOf(sessionEvents);
     turns.push(...session.turns);
+    background.push(...session.background);
   }
-  return { waits, turns };
+  return { turns, background };
 }
 
 function subagentSpans(events) {
@@ -290,9 +285,9 @@ function subagentSpans(events) {
   return [...spans, ...[...startOf.values()].map(({ start, session }) => [start, lastOf.get(session)])];
 }
 
-function waitsAndTurnsOf(sessionEvents) {
-  const waits = [], turns = [];
-  let turn, stop, last;
+function turnsOf(sessionEvents) {
+  const turns = [], background = [];
+  let turn, stop, stoppedAt, last;
   const opened = opener => ({ from: Date.parse(opener.t), branch: opener.branch, session: opener.session, opener });
   const endedAtLast = () => ({ to: Date.parse(last.t), endBranch: last.branch });
   const turnOpen = () => turn !== undefined && stop === undefined;
@@ -302,21 +297,23 @@ function waitsAndTurnsOf(sessionEvents) {
       turns.push({ ...turn, ...endedAtLast(), lostUntil: Date.parse(e.t) });
       turn = undefined;
     }
+    if (main && (e.event === 'Stop' || (e.event === 'SessionEnd' && turnOpen()))) {
+      stoppedAt = e.event === 'Stop' ? Date.parse(e.t) : endedAtLast().to;
+      stop = e;
+    }
     last = e;
-    if (!main) continue;
-    if (e.event === 'Stop' || (e.event === 'SessionEnd' && turnOpen())) stop = e;
-    if (e.event !== 'UserPromptSubmit') continue;
+    if (!main || e.event !== 'UserPromptSubmit') continue;
     if (stop === undefined) {
       turn ??= opened(e);
       continue;
     }
-    if (!isTaskNotification(e.prompt)) waits.push([Date.parse(stop.t), Date.parse(e.t)]);
-    if (turn !== undefined) turns.push({ ...turn, to: Date.parse(stop.t), stop });
+    if (isTaskNotification(e.prompt)) background.push([stoppedAt, Date.parse(e.t)]);
+    if (turn !== undefined) turns.push({ ...turn, to: stoppedAt, stop });
     turn = opened(e);
     stop = undefined;
   }
-  if (turn !== undefined) turns.push({ ...turn, ...stop ? { to: Date.parse(stop.t) } : endedAtLast(), stop });
-  return { waits, turns };
+  if (turn !== undefined) turns.push({ ...turn, ...stop ? { to: stoppedAt } : endedAtLast(), stop });
+  return { turns, background };
 }
 
 function isRestart({ event, source }) {
@@ -345,7 +342,7 @@ function merged(spans) {
   return out;
 }
 
-function phasesOf(prEvents, waits) {
+function phasesOf(prEvents, workSpans) {
   const ends = [];
   let furthest = -1, commitsSoFar = 0;
   for (const { t, commits } of prEvents) {
@@ -360,13 +357,17 @@ function phasesOf(prEvents, waits) {
   const reached = PHASE_END_SUBJECTS.map(([phase], rank) => ({ phase, ...ends[rank] })).filter(({ end }) => end !== undefined);
   return reached.map(({ phase, end, commitsThrough }, i) => {
     const before = reached[i - 1];
-    return { phase, ...spanOf(Date.parse(before?.end ?? prEvents[0].t), Date.parse(end), waits), commits: commitsThrough - (before?.commitsThrough ?? 0) };
+    return { phase, ...spanOf(Date.parse(before?.end ?? prEvents[0].t), Date.parse(end), workSpans), commits: commitsThrough - (before?.commitsThrough ?? 0) };
   });
 }
 
-function spanOf(from, to, waits) {
-  const working = without([from, to], waits);
+function spanOf(from, to, workSpans) {
+  const working = clipped(workSpans, [from, to]);
   return { start: new Date(from).toISOString(), end: new Date(to).toISOString(), ms: lengthOf(working), waitedMs: to - from - lengthOf(working), working };
+}
+
+function clipped(spans, [from, to]) {
+  return spans.map(([a, b]) => [Math.max(a, from), Math.min(b, to)]).filter(([a, b]) => a < b);
 }
 
 function lengthOf(spans) {
@@ -391,19 +392,19 @@ function skillName(invoked) {
 }
 
 function loopStepsOf(pr, phases) {
-  const { prEvents, commits, squash, waits } = pr;
+  const { prEvents, commits, squash, workSpans } = pr;
   const squashAt = squash && Date.parse(squash.t);
   const buildEndIso = phases.at(-1)?.end ?? commits.filter(c => !squash || Date.parse(c.t) < squashAt).at(-1)?.t;
   if (buildEndIso === undefined) return [];
   const buildEnd = Date.parse(buildEndIso);
-  const steps = [{ step: 'build', ...spanOf(Date.parse(prEvents[0].t), buildEnd, waits), ...!squash && { status: 'running' } }];
+  const steps = [{ step: 'build', ...spanOf(Date.parse(prEvents[0].t), buildEnd, workSpans), ...!squash && { status: 'running' } }];
   if (!squash) return steps;
-  steps.push({ step: 'boundary', ...spanOf(buildEnd, squashAt, waits) });
+  steps.push({ step: 'boundary', ...spanOf(buildEnd, squashAt, workSpans) });
   const publish = publishOf(pr);
   const reviewFixes = reviewFixesStepOf(pr, publish);
   if (reviewFixes) steps.push(reviewFixes);
   if (publish) {
-    const { start, end, waitedMs, working } = spanOf(squashAt, Date.parse(publish.t), waits);
+    const { start, end, waitedMs, working } = spanOf(squashAt, Date.parse(publish.t), workSpans);
     const publishing = working.flatMap(span => without(span, reviewFixes?.working ?? []));
     steps.push({ step: 'publish', start, end, ms: lengthOf(publishing), waitedMs: waitedMs - (reviewFixes?.waitedMs ?? 0), working: publishing });
     const afterPublish = afterPublishStepOf(pr, publish);
@@ -442,7 +443,7 @@ function reviewFixesStepOf(pr, publish) {
   const rounds = roundsOf(pr, { after: squashAt, before, endsRound: reviewRoundEnd });
   if (!rounds.length) return undefined;
   const heldSoFromSquash = !publish;
-  const span = spanOf(heldSoFromSquash ? squashAt : rounds[0].from, rounds.at(-1).to, pr.waits);
+  const span = spanOf(heldSoFromSquash ? squashAt : rounds[0].from, rounds.at(-1).to, pr.workSpans);
   const figures = timedRounds(pr, rounds);
   return { step: 'review fixes', ...span, commits: sumOf(figures, 'commits'), rounds: figures, ...heldSoFromSquash && { status: 'running' } };
 }
@@ -466,9 +467,9 @@ function sumOf(rounds, key) {
   return rounds.reduce((total, round) => total + round[key], 0);
 }
 
-function timedRounds({ waits, commits }, rounds) {
+function timedRounds({ workSpans, commits }, rounds) {
   return rounds.map(({ from, to, opener, session }) =>
-    ({ ...spanOf(from, to, waits), commits: commitsIn(commits, { from, to }).length, startedBy: opener.prompt, session, opener }));
+    ({ ...spanOf(from, to, workSpans), commits: commitsIn(commits, { from, to }).length, startedBy: opener.prompt, session, opener }));
 }
 
 function roundsOf({ branch, commits, events, turns }, { after, before = Infinity, endsRound }) {
@@ -564,13 +565,13 @@ function runsOf(events) {
 }
 
 function sessionRunsOf(sessionEvents) {
-  const { waits, turns } = userWaitsAndTurnsOf(sessionEvents);
+  const { workSpans, turns } = workOf(sessionEvents);
   const lastEvent = Date.parse(sessionEvents.at(-1).t);
   return runBoundsOf(sessionEvents).map(({ step, from, until }) => {
     const beforeClose = to => until === undefined || to < until;
     const end = turns.map(turn => turn.to).filter(to => to > from && beforeClose(to)).at(-1) ?? until ?? lastEvent;
     const commands = sessionEvents.filter(e => e.files && Date.parse(e.t) >= from && Date.parse(e.t) <= end).map(e => ({ files: e.files }));
-    return { step, session: sessionEvents[0].session, commands, ...spanOf(from, end, waits) };
+    return { step, session: sessionEvents[0].session, commands, ...spanOf(from, end, workSpans) };
   });
 }
 
