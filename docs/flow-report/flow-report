@@ -2,13 +2,21 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { execFileSync, spawnSync } = require('node:child_process');
 
 const USAGE = 'usage: flow-report <feature-slug> [--log FILE] [--out DIR]';
 
 const FEATURE_STEPS = ['spec', 'plan'];
 const STEP_OPENED_BY = { 'feature-spec': 'spec', 'slice-plan': 'plan' };
+const FEATURE_STEP_SKILL = Object.fromEntries(Object.entries(STEP_OPENED_BY).map(([skill, step]) => [step, skill]));
 const STEP_CLOSING_SKILLS = new Set([...Object.keys(STEP_OPENED_BY), 'slice-loop']);
+const SLASH_COMMAND = /^\/([\w:-]+)(?:\s|$)/;
+const HARNESS_TAGS = ['task-notification', 'agent-message', 'command-name', 'command-message', 'command-args', 'local-command-stdout',
+  'local-command-caveat', 'bash-input', 'bash-stdout', 'bash-stderr', 'system-reminder'];
+const PEER_LEAD_IN = /^Another Claude session sent a message:\s*/;
+const VERDICT_KINDS = new Set(['correction', 'retry', 'rework', 'none']);
+const JUDGE_BATCH = 25;
 
 const PHASE_END_SUBJECTS = [
   ['ACCEPT', /^acceptance tests for /],
@@ -24,14 +32,30 @@ const PHASE_END_SUBJECTS = [
 
 function report({ feature, log, out }) {
   const common = !log || !out ? gitCommonDir() : null;
-  const events = eachCommitOnceOnItsBranch(readLog(logToRead(log, common)));
-  const prs = prsOf(feature, events), featureSteps = featureStepsOf(feature, events);
+  const logFile = logToRead(log, common);
+  const events = eachCommitOnceOnItsBranch(readLog(logFile));
+  const { prs, sessionsOf } = prsOf(feature, events), runsByStep = featureRunsOf(feature, runsOf(events)), featureSteps = featureStepsOf(runsByStep);
   if (!prs.length && !featureSteps.length) fail(`no events for ${feature} in the log`);
+  const { verdicts, judgeFailed, notSaved } = verdictsOf(stepSpansOf(prs, sessionsOf, featureSteps, runsByStep), events.filter(isUserPrompt), {
+    judge: process.env.FLOW_REPORT_JUDGE || path.join(__dirname, 'flow-judge'),
+    cacheFile: path.join(path.dirname(logFile.file), 'verdicts.jsonl'),
+  });
+  const judgeProblem = [judgeFailed, notSaved].filter(Boolean).join('; ') || undefined;
+  if (judgeProblem) console.error(`flow-report: some prompts went unjudged: ${judgeProblem}`);
   const dir = out ?? path.join(common, 'flow-log/report', feature);
-  writePage(dir, { v: 1, feature, generated: new Date().toISOString(), featureSteps, prs });
+  writePage(dir, pageData(feature, featureSteps, prs, verdicts, judgeProblem));
   const url = `file://${dir}/index.html`;
   if (!out) spawnSync('cmux', ['browser', 'open', url], { stdio: 'ignore' });
   console.log(`flow-report: ${url}`);
+}
+
+function pageData(feature, featureSteps, prs, verdicts, judgeProblem) {
+  const withVerdicts = step => ({ ...step, ...verdicts.get(step) });
+  return {
+    v: 1, feature, generated: new Date().toISOString(), featureSteps: featureSteps.map(withVerdicts),
+    prs: prs.map(pr => ({ ...pr, phases: pr.phases.map(withVerdicts), steps: pr.steps.map(withVerdicts) })),
+    ...judgeProblem && { judgeProblem },
+  };
 }
 
 function parseArgs(args) {
@@ -81,14 +105,18 @@ function eachCommitOnceOnItsBranch(events) {
 
 function prsOf(feature, events) {
   const prBranch = new RegExp(`^${feature.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(\\d+)-(.+)$`);
-  return [...groupBy(events.filter(e => prBranch.test(e.branch)), e => e.branch)].map(([branch, prEvents]) => {
+  const sessionsOf = new Map();
+  const prs = [...groupBy(events.filter(e => prBranch.test(e.branch)), e => e.branch)].map(([branch, prEvents]) => {
     const [, nn, slug] = prBranch.exec(branch);
-    return { nn, slug, branch, start: prEvents[0].t, ...timesOf(branch, prEvents, events) };
+    const sessions = new Set(prEvents.map(e => e.session));
+    const pr = { nn, slug, branch, start: prEvents[0].t, ...timesOf(branch, prEvents, events, sessions) };
+    sessionsOf.set(pr, sessions);
+    return pr;
   }).sort((a, b) => Number(a.nn) - Number(b.nn));
+  return { prs, sessionsOf };
 }
 
-function timesOf(branch, prEvents, events) {
-  const sessions = new Set(prEvents.map(e => e.session));
+function timesOf(branch, prEvents, events, sessions) {
   const { waits, turns } = userWaitsAndTurnsOf(events.filter(e => sessions.has(e.session)));
   const commits = prEvents.flatMap(({ t, commits }) => commits.map(commit => ({ ...commit, t })));
   const phases = phasesOf(prEvents, waits);
@@ -278,8 +306,7 @@ function overlapMs(spans, from, to) {
   return spans.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(b, to) - Math.max(a, from)), 0);
 }
 
-function featureStepsOf(feature, events) {
-  const runsByStep = featureRunsOf(feature, runsOf(events));
+function featureStepsOf(runsByStep) {
   return FEATURE_STEPS.map(step => [step, runsByStep[step]]).filter(([, runs]) => runs.length).map(([step, runs]) => ({
     step, start: runs[0].start, end: runs.at(-1).end,
     ms: runs.reduce((sum, r) => sum + r.ms, 0), waitedMs: runs.reduce((sum, r) => sum + r.waitedMs, 0),
@@ -308,7 +335,7 @@ function sessionRunsOf(sessionEvents) {
     const beforeClose = to => until === undefined || to < until;
     const end = turns.map(turn => turn.to).filter(to => to > from && beforeClose(to)).at(-1) ?? until ?? lastEvent;
     const filesPerCommand = sessionEvents.filter(e => e.files && Date.parse(e.t) >= from && Date.parse(e.t) <= end).map(e => e.files);
-    return { step, filesPerCommand, ...spanOf(from, end, waits) };
+    return { step, session: sessionEvents[0].session, filesPerCommand, ...spanOf(from, end, waits) };
   });
 }
 
@@ -327,9 +354,117 @@ function runBoundsOf(sessionEvents) {
 
 function flowSkillOf({ agent_id, tool, skill, event, prompt }) {
   if (agent_id !== undefined) return undefined;
-  const invoked = tool === 'Skill' ? skill : event === 'UserPromptSubmit' ? /^\/(\S+)/.exec(prompt ?? '')?.[1] : undefined;
+  const invoked = tool === 'Skill' ? skill : event === 'UserPromptSubmit' ? SLASH_COMMAND.exec(prompt ?? '')?.[1] : undefined;
   const name = invoked && skillName(invoked);
   return STEP_CLOSING_SKILLS.has(name) ? name : undefined;
+}
+
+function stepSpansOf(prs, sessionsOf, featureSteps, runsByStep) {
+  const stepSpan = (target, label, sessions, { start, end }) => ({ target, label, sessions, from: Date.parse(start), to: Date.parse(end) });
+  const prSpans = prs.flatMap(pr => [
+    ...pr.phases.map(phase => stepSpan(phase, `slice-tdd · ${phase.phase}`, sessionsOf.get(pr), phase)),
+    ...pr.steps.map(step => stepSpan(step, `slice-loop · ${step.step}`, sessionsOf.get(pr), step))]);
+  const runSpans = featureSteps.flatMap(step =>
+    runsByStep[step.step].map(run => stepSpan(step, FEATURE_STEP_SKILL[step.step], new Set([run.session]), run)));
+  return [...prSpans, ...runSpans];
+}
+
+function isUserPrompt({ event, agent_id, prompt }) {
+  if (event !== 'UserPromptSubmit' || agent_id !== undefined || typeof prompt !== 'string') return false;
+  const text = prompt.trim(), unled = text.replace(PEER_LEAD_IN, '');
+  return text !== '' && !SLASH_COMMAND.test(text) && !HARNESS_TAGS.some(tag => unled.startsWith(`<${tag}`));
+}
+
+function verdictsOf(spans, candidates, judging) {
+  const previousOf = previousInSession(candidates);
+  const placed = placePrompts(spans, candidates).map(({ prompt, span }, i) =>
+    ({ prompt, target: span.target, item: { id: String(i), step: span.label, text: prompt.prompt, previous: previousOf.get(prompt) } }));
+  const { kinds, judgeFailed, notSaved } = judgeAll(placed.map(({ item }) => item), judging);
+  const verdicts = new Map();
+  for (const { prompt, target, item } of placed) {
+    const kind = kinds.get(item.id);
+    if (kind === 'none') continue;
+    if (!verdicts.has(target)) verdicts.set(target, {});
+    const verdict = verdicts.get(target);
+    if (kind === undefined) verdict.unjudged = (verdict.unjudged ?? 0) + 1;
+    else (verdict.interventions ??= []).push({ kind, text: prompt.prompt, t: prompt.t });
+  }
+  return { verdicts, judgeFailed, notSaved };
+}
+
+function previousInSession(prompts) {
+  const previousOf = new Map(), lastIn = new Map();
+  for (const prompt of prompts) {
+    previousOf.set(prompt, lastIn.get(prompt.session) ?? '');
+    lastIn.set(prompt.session, prompt.prompt);
+  }
+  return previousOf;
+}
+
+function placePrompts(spans, candidates) {
+  const width = span => span.to - span.from;
+  return candidates.flatMap(prompt => {
+    const at = Date.parse(prompt.t);
+    const holding = spans.filter(span => span.sessions.has(prompt.session) && span.from <= at && at < span.to);
+    const smallest = holding.sort((a, b) => width(a) - width(b))[0];
+    return smallest ? [{ prompt, span: smallest }] : [];
+  });
+}
+
+function judgeAll(items, { judge, cacheFile }) {
+  const kinds = new Map();
+  if (!items.length) return { kinds };
+  let judgeBytes;
+  try { judgeBytes = fs.readFileSync(judge); } catch { return { kinds, judgeFailed: `no judge at ${judge}` }; }
+  const keyOf = ({ id, ...shown }) => crypto.createHash('sha256').update(judgeBytes).update(JSON.stringify(shown)).digest('hex');
+  const cached = readVerdicts(cacheFile), unknown = [];
+  for (const item of items) {
+    const kind = cached.get(keyOf(item));
+    if (kind) kinds.set(item.id, kind);
+    else unknown.push(item);
+  }
+  const learned = [];
+  let judgeFailed;
+  for (let i = 0; i < unknown.length && !judgeFailed; i += JUDGE_BATCH) {
+    const batch = unknown.slice(i, i + JUDGE_BATCH), answer = judgeBatch(batch, judge);
+    judgeFailed = answer.problem;
+    const kindOf = new Map((answer.verdicts ?? []).filter(v => VERDICT_KINDS.has(v?.kind)).map(v => [v.id, v.kind]));
+    for (const item of batch.filter(item => kindOf.has(item.id))) {
+      kinds.set(item.id, kindOf.get(item.id));
+      learned.push({ key: keyOf(item), kind: kindOf.get(item.id) });
+    }
+  }
+  return { kinds, judgeFailed, notSaved: saveVerdicts(cacheFile, learned) };
+}
+
+function readVerdicts(cacheFile) {
+  let text = '';
+  try { text = fs.readFileSync(cacheFile, 'utf8'); } catch {}
+  const verdicts = new Map();
+  for (const line of text.split('\n').filter(Boolean)) {
+    try {
+      const { key, kind } = JSON.parse(line);
+      if (VERDICT_KINDS.has(kind)) verdicts.set(key, kind);
+    } catch {}
+  }
+  return verdicts;
+}
+
+function judgeBatch(items, judgePath) {
+  const r = spawnSync(judgePath, [], { input: JSON.stringify({ prompts: items }), encoding: 'utf8', timeout: 300000 });
+  if (r.error) return { problem: `judge failed: ${r.error.message}` };
+  if (r.status !== 0) return { problem: `judge failed: ${r.stderr.split('\n').find(Boolean) ?? `exit ${r.status}`}` };
+  try {
+    const { verdicts } = JSON.parse(r.stdout);
+    if (Array.isArray(verdicts)) return { verdicts };
+  } catch {}
+  return { problem: 'judge failed: it answered no verdicts' };
+}
+
+function saveVerdicts(cacheFile, verdicts) {
+  if (!verdicts.length) return undefined;
+  try { fs.appendFileSync(cacheFile, verdicts.map(verdict => JSON.stringify(verdict) + '\n').join('')); }
+  catch (error) { return `could not save verdicts: ${error.message}`; }
 }
 
 function writePage(dir, data) {

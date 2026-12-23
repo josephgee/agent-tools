@@ -20,6 +20,9 @@ td.time,td.commits{text-align:right;font-variant-numeric:tabular-nums}
 td.time{width:6em}
 td.commits{width:7em}
 tr.phase td:first-child{padding-left:24px}
+tr.interventions td{padding-left:24px;color:var(--muted);font-size:12px}
+tr.phase+tr.interventions td{padding-left:40px}
+.problem{border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:var(--panel)}
 </style>
 </head>
 <body>
@@ -28,23 +31,35 @@ tr.phase td:first-child{padding-left:24px}
 <script>
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const minutes = ms => `${Math.floor(ms / 60000)}m`;
-const commitCount = n => `${n} commit${n === 1 ? '' : 's'}`;
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const pad = n => String(n).padStart(2, '0');
 const local = iso => { const d = new Date(iso); return `${d.toDateString().slice(4, 10)} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
 const FEATURE_STEPS = ['spec', 'plan'];
 const STEPS = ['build', 'boundary', 'review fixes', 'publish'];
-const roundCount = n => `${n} round${n === 1 ? '' : 's'}`;
 const range = s => `${esc(local(s.start))} → ${esc(local(s.end))}${s.waitedMs > 0 ? ` · ${minutes(s.waitedMs)} waiting on you` : ''}`;
 const row = (name, time, count, meta, kind) => `<tr class="${kind}"><td>${esc(name)}</td><td class="time">${time}</td><td class="commits">${count}</td><td class="meta">${meta}</td></tr>`;
-const phaseRow = p => row(p.phase, minutes(p.ms), commitCount(p.commits), range(p), 'phase');
-const stepRow = (name, s) => s ? row(name, minutes(s.ms), s.rounds ? roundCount(s.rounds) : '', range(s), 'step') : row(name, '—', '', '', 'step');
+const KINDS = [['correction', 'corrections'], ['retry', 'retries'], ['rework', 'rework']];
+const quote = text => { const said = String(text).replace(/\s+/g, ' ').trim(); return `'${esc(said.length > 200 ? `${said.slice(0, 200)}…` : said)}'`; };
+const kindLine = (listed, [kind, many]) => {
+  const quotes = listed.filter(i => i.kind === kind).map(i => quote(i.text));
+  return quotes.length ? `${count(quotes.length, kind, many)}: ${quotes.join('; ')}` : '';
+};
+const interventionRows = s => {
+  const listed = s.interventions ?? [];
+  const lines = [listed.length ? count(listed.length, 'intervention', 'interventions') : '', ...KINDS.map(kind => kindLine(listed, kind)),
+    s.unjudged > 0 ? `${s.unjudged} unjudged` : ''].filter(Boolean);
+  return lines.length ? `<tr class="interventions"><td colspan="4">${lines.map(line => `<div>${line}</div>`).join('')}</td></tr>` : '';
+};
+const phaseRow = p => row(p.phase, minutes(p.ms), count(p.commits, 'commit', 'commits'), range(p), 'phase') + interventionRows(p);
+const stepRow = (name, s) => s ? row(name, minutes(s.ms), s.rounds ? count(s.rounds, 'round', 'rounds') : '', range(s), 'step') + interventionRows(s) : row(name, '—', '', '', 'step');
 const stepRows = pr => STEPS.map(name => stepRow(name, pr.steps?.find(s => s.step === name)) + (name === 'build' ? pr.phases.map(phaseRow).join('') : '')).join('');
 
 const data = window.REPORT_DATA;
 document.title = data.feature;
 document.querySelector('#app').innerHTML =
   `<h1>${esc(data.feature)}</h1><p class="meta">the spec and plan steps, then each PR's slice-loop steps, slice-tdd's phases inside build: running time less time waiting on you, and each phase's commit count · written ${esc(local(data.generated))}</p>` +
+  (data.judgeProblem ? `<p class="problem">Some prompts went unjudged: ${esc(data.judgeProblem)}</p>` : '') +
   `<section class="feature-steps"><h2>spec and plan</h2><table>${FEATURE_STEPS.map(name => stepRow(name, data.featureSteps?.find(s => s.step === name))).join('')}</table></section>` +
   data.prs.map(pr => `<section class="pr"><h2>PR ${esc(pr.nn)} · ${pr.byHand ? 'by hand · ' : ''}${esc(pr.slug)}</h2>
     <p class="meta">${esc(pr.branch)} · first event ${esc(local(pr.start))}</p>

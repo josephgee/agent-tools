@@ -1,0 +1,48 @@
+#!/usr/bin/env node
+'use strict';
+const fs = require('node:fs');
+const os = require('node:os');
+const { spawnSync } = require('node:child_process');
+
+const JUDGE_PROMPT = `You classify messages the user typed to a coding agent while it worked on one step of a feature.
+An intervention makes the user fix the path or the product: correction (they say the work or direction is wrong and what to do instead, including pushback phrased as a question, such as 'why would X be unchanged?' or 'X seems misnamed'), retry (they repeat an earlier request, usually visible in previous, that the work did not fulfil), rework (they ask for finished work redone). Not interventions: answering a question as asked (approve, pick an offered option, 'publish', 'yes'), routine go-aheads, new requests, follow-ups that build on the last answer, plain questions.
+In an interview step (feature-spec, slice-plan) the agent asks the user questions: answering one is not an intervention, even when the user turns down the agent's recommendation or adds a nuance. There, only correcting work already done or a misunderstanding of what the user said counts.
+The input is JSON {"prompts":[{"id","step","text","previous"}]}: step names the step the agent was on, text is the user's message, previous is their message before it in the same session (empty if none). You do not see the agent's replies.
+Answer {"verdicts":[{"id","kind"}]} with one verdict per prompt, kind one of correction, retry, rework, none.`;
+
+const SCHEMA = {
+  type: 'object',
+  properties: {
+    verdicts: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { id: { type: 'string' }, kind: { enum: ['correction', 'retry', 'rework', 'none'] } },
+        required: ['id', 'kind'],
+      },
+    },
+  },
+  required: ['verdicts'],
+};
+
+const r = spawnSync('claude', [
+  '-p', '--safe-mode', '--no-session-persistence', '--tools', '', '--model', 'haiku',
+  '--system-prompt', JUDGE_PROMPT, '--output-format', 'json', '--json-schema', JSON.stringify(SCHEMA),
+], { input: fs.readFileSync(0, 'utf8'), cwd: os.tmpdir(), encoding: 'utf8', timeout: 120000 });
+
+if (r.error) fail(r.error.code === 'ETIMEDOUT' ? 'claude timed out' : `could not run claude: ${r.error.message}`);
+if (r.status !== 0) fail(`claude failed: ${(r.stderr || r.stdout).split('\n').find(Boolean) ?? `exit ${r.status}`}`);
+let answer;
+try {
+  const envelope = JSON.parse(r.stdout);
+  answer = envelope.structured_output ?? JSON.parse(envelope.result);
+} catch {
+  fail('claude answered no JSON');
+}
+if (!Array.isArray(answer?.verdicts)) fail('claude answered no verdicts');
+process.stdout.write(`${JSON.stringify({ verdicts: answer.verdicts })}\n`);
+
+function fail(message) {
+  console.error(`flow-judge: ${message}`);
+  process.exit(1);
+}
