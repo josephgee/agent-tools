@@ -1,6 +1,6 @@
 # flow-report
 
-How long a finished feature's spec and plan took, and each slice-loop step and slice-tdd phase, how many commits each phase made, where you had to step in, and how long each request took to deliver you something, from a log Claude Code's hooks keep.
+How long a feature's spec and plan took, and each slice-loop step and slice-tdd phase, how many commits each phase made, where you had to step in, and how long each request took to deliver you something, from a log Claude Code's hooks keep: one feature at a time, or as figures across every feature in the log.
 A tool you run, not part of any skill.
 
 ## Install the hook, once
@@ -29,7 +29,7 @@ names, on any line, by file name. Never tool output.
 ## Read a feature's report
 
 ```sh
-docs/flow-report/flow-report <feature-slug> [--log FILE] [--out DIR]
+docs/flow-report/flow-report [<feature-slug>] [--log FILE] [--out DIR]
 ```
 
 Run from the repo. It reads that repo's log (or `--log FILE`), takes the events on the feature's PR
@@ -144,6 +144,29 @@ why, nothing about them is cached, and the next run tries again. Known limits:
 A phase is named by its commit subjects, `slice-tdd: <what>`: `PHASE_END_SUBJECTS` in
 `flow-report` maps each phase to them, and is the one place to update when slice-tdd's subjects
 change. HAND BACK is slice-tdd's SHIP step.
+
+### Across features
+
+With no slug, the report covers every feature in the log: one whose `slices-<feature>.md` a Bash
+command named, with a plan step or a PR. It writes the page to `<git common dir>/flow-log/report/`
+(or `--out DIR`), each feature's own page in a folder beside it, linked from the list at the top,
+and fails with "no features in the log" when there are none.
+
+Each step shows its running time as a median and a max over every PR's run of it — spec and plan
+once per feature, each cycle once, grouped by what it delivered — with how many features went
+through it, "(k of n features)" when not all did. Phases add their commit counts, review fixes and
+after publish their rounds, every step its interventions and how many of those features had any.
+An even count's median is the lower middle sample; a max equal to the median isn't repeated.
+Times past an hour read as `2h10m`, on a feature's page as well, for cycles.
+
+A step counts once it has ended, so a step still running is left out: a PR's build and its last
+reached phase until the squash, review fixes until publish, after publish until its last round's
+turn stops, the spec until the plan starts, the plan until the feature's first PR branch appears. A
+feature's own page still shows them. Known limit: nothing tells a step still running from one that
+never will end — an abandoned PR's build, a crashed session's last round — so both stay out
+silently. The run across features assumes one feature per session: it places each prompt in the
+smallest step holding it across every feature, so a prompt typed while another feature's plan ran
+in the same session goes to that plan, and that feature's page differs from its own run's.
 
 ## Tests
 

@@ -71,16 +71,17 @@ function openPage(data) {
 const PR_LINK = ['01 slice-link', '02 link-refresh', '03 no-pr-label', '04 unreachable-message', '05 closed-mark', '06 scroll-to-card', '07 not-started-status'];
 
 const runReport = (args, { cwd, ceiling = cwd, tool = REPORT, more = {} }) => run(tool, args, { cwd, more: { GIT_CEILING_DIRECTORIES: ceiling, ...more } });
+const writeLog = (file, events) => fs.writeFileSync(file, events.map(e => JSON.stringify(e)).join('\n') + '\n');
 function reportOn(root, log, feature, { tool, more } = {}) {
   const out = path.join(root, 'out');
-  const r = runReport([feature, '--log', log, '--out', out], { cwd: root, tool, more });
+  const r = runReport([...feature ? [feature] : [], '--log', log, '--out', out], { cwd: root, tool, more });
   assert.equal(r.status, 0, r.stderr);
   return { out, data: readData(out), stdout: r.stdout, stderr: r.stderr };
 }
 function reportIn(root, events, feature, options) {
   const log = path.join(root, 'events.jsonl');
-  fs.writeFileSync(log, events.map(e => JSON.stringify(e)).join('\n') + '\n');
-  return reportOn(root, log, feature, options);
+  writeLog(log, events);
+  return { log, ...reportOn(root, log, feature, options) };
 }
 
 function reportOnFixture(t) {
@@ -88,6 +89,21 @@ function reportOnFixture(t) {
   const { out, stdout } = reportOn(root, FIXTURE, 'flow-view-pr-link', { more: { PATH: cmux.PATH } });
   return { out, stdout, cmux };
 }
+
+const onDay = (day, time) => `2026-12-${day}T${time}:00.000Z`;
+const nextDay = time => onDay(15, time);
+const at = when => when.endsWith('Z') ? when : onDay(14, when);
+const prompted = (when, branch, session = 's') => ({ v: 1, t: at(when), event: 'UserPromptSubmit', session, branch });
+const said = (when, branch, prompt, session = 's') => ({ ...prompted(when, branch, session), prompt });
+const stopped = (when, branch, session = 's') => ({ v: 1, t: at(when), event: 'Stop', session, branch });
+const committed = (when, branch, subject, sha = `${branch}@${when}`) => ({ v: 1, t: at(when), event: 'PostToolUse', session: 's', branch,
+  tool: 'Bash', command: 'git commit -qam x', commits: [{ sha, subject: `slice-tdd: ${subject}` }] });
+const plainCommit = (when, branch, subject) => ({ ...committed(when, branch, 'x'), commits: [{ sha: `${branch}@${when}`, subject }] });
+const squashed = (when, branch, onto, more = {}) => ({ ...plainCommit(when, branch, 'X works.'), commits: [{ sha: `${branch}@${when}`, subject: 'X works.', reset: onto, ...more }] });
+const published = (when, branch, acts = [`git push -u origin ${branch}`, `gh pr create --base main --head ${branch} --fill`]) =>
+  ({ v: 1, t: at(when), event: 'PostToolUse', session: 's', branch, tool: 'Bash', command: 'git add -A', acts });
+const builtThroughSquash = (branch, times) => [...times.slice(0, -1).map(([when, subject]) => committed(when, branch, subject)),
+  squashed(times.at(-1)[0], branch, 'main')];
 
 describe('the report', () => {
   test('the report for flow-view-pr-link lists its PRs in order, each with its slice-tdd phases in order and their elapsed times', t => {
@@ -129,18 +145,9 @@ describe('the report', () => {
     assert.deepEqual(cmux.calls(), []);
   });
 
-  const onDay = (day, time) => `2026-12-${day}T${time}:00.000Z`;
-  const nextDay = time => onDay(15, time);
-  const at = when => when.endsWith('Z') ? when : onDay(14, when);
-  const prompted = (when, branch, session = 's') => ({ v: 1, t: at(when), event: 'UserPromptSubmit', session, branch });
-  const said = (when, branch, prompt, session = 's') => ({ ...prompted(when, branch, session), prompt });
-  const stopped = (when, branch, session = 's') => ({ v: 1, t: at(when), event: 'Stop', session, branch });
   const subagent = (from, to, branch, agent_id = 'a1', session = 's') => [
     ...from ? [{ v: 1, t: at(from), event: 'SubagentStart', session, agent_id, agent_type: 'general-purpose', branch }] : [],
     ...to ? [{ v: 1, t: at(to), event: 'SubagentStop', session, agent_id, agent_type: 'general-purpose', branch }] : []];
-  const committed = (when, branch, subject, sha = `${branch}@${when}`) => ({ v: 1, t: at(when), event: 'PostToolUse', session: 's', branch,
-    tool: 'Bash', command: 'git commit -qam x', commits: [{ sha, subject: `slice-tdd: ${subject}` }] });
-  const plainCommit = (when, branch, subject) => ({ ...committed(when, branch, 'x'), commits: [{ sha: `${branch}@${when}`, subject }] });
 
   const reportFor = (t, events, feature = 'feat') => reportIn(scratch(t), events, feature).data;
   const phasesFor = (t, events, feature) =>
@@ -315,9 +322,6 @@ describe('the report', () => {
   });
 
   const skillCalled = (when, branch, skill = 'slice-tdd', session = 's') => ({ v: 1, t: at(when), event: 'PreToolUse', session, branch, tool: 'Skill', skill });
-  const squashed = (when, branch, onto, more = {}) => ({ ...plainCommit(when, branch, 'X works.'), commits: [{ sha: `${branch}@${when}`, subject: 'X works.', reset: onto, ...more }] });
-  const published = (when, branch, acts = [`git push -u origin ${branch}`, `gh pr create --base main --head ${branch} --fill`]) =>
-    ({ v: 1, t: at(when), event: 'PostToolUse', session: 's', branch, tool: 'Bash', command: 'git add -A', acts });
   const step = (name, start, end, ms, waitedMs, more = {}) => ({ step: name, start: at(start), end: at(end), ms, waitedMs, ...more });
   const round = (start, end, ms, commits, startedBy) => ({ start: at(start), end: at(end), ms, waitedMs: 0, commits, startedBy, session: 's' });
   const stepNames = pr => pr.steps?.map(s => s.step);
@@ -715,8 +719,6 @@ describe('the report', () => {
   const NOTIFIED = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>';
   const PEER_DONE = 'Another Claude session sent a message:\n<agent-message from="fork">done</agent-message>';
   const DEMO_C = 'demo/03-c';
-  const builtThroughSquash = (branch, times) => [...times.slice(0, -1).map(([when, subject]) => committed(when, branch, subject)),
-    squashed(times.at(-1)[0], branch, 'main')];
 
   test('the feature view lists a feature\'s cycles in order, each with its label and time', t => {
     const ANSWER = 'CSV only';
@@ -1125,7 +1127,7 @@ ${ANSWER_BY_KINDS}`);
     const root = scratch(t), bare = repo(path.join(root, 'nolog')), outside = path.join(root, 'outside');
     fs.mkdirSync(outside);
     const cases = [
-      ['no feature named', [], bare, /usage/i],
+      ['two features named', ['a', 'b'], bare, /usage/i],
       ['an option it does not know', ['feat', '--since', 'monday'], bare, /usage/i],
       ['an option with no value', ['feat', '--log'], bare, /usage/i],
       ['a repo with no log yet', ['feat'], bare, /flow-hook install/],
@@ -1143,6 +1145,265 @@ ${ANSWER_BY_KINDS}`);
     assert.deepEqual(fs.readdirSync(root).sort(), ['nolog', 'outside'], 'no page was written anywhere');
     assert.deepEqual(fs.readdirSync(outside), []);
     assert.ok(!fs.existsSync(path.join(bare, '.git/flow-log')), 'nothing written into the repo');
+  });
+
+  describe('across features', () => {
+    const MIN = 60000;
+    const SUBJECT = { ACCEPT: 'acceptance tests for x', DESIGN: 'design for x', 'MAKE ROOM': 'make room for x', RED: 'red for x',
+      GREEN: 'green complete for x', TIDY: 'tidy for x', REVIEW: 'review done for x', 'HAND BACK': 'hand back x' };
+    const slashed = (when, skill, slug, session) => said(when, 'main', `/${skill} ${slug}`, session);
+    const filesNamed = (when, files, session) => ({ v: 1, t: at(when), event: 'PostToolUse', session, branch: 'main', tool: 'Bash', command: 'git add -A', files });
+
+    const MINUTES_BETWEEN_TURNS = 1, HOLD_TURN_MINUTES = 1;
+    function featureEvents(slug, { start = '2026-12-14T09:00:00.000Z', spec, plan = 10, prs = [] } = {}) {
+      let now = Date.parse(start), made = 0;
+      const iso = () => new Date(now).toISOString(), wait = m => { now += m * MIN; return iso(); }, nextTurn = () => wait(MINUTES_BETWEEN_TURNS);
+      const talk = slug, loop = `${slug}-loop`, events = [], planOnlyNamedBySpec = plan === 'named by the spec';
+      if (spec !== undefined) events.push(slashed(iso(), 'feature-spec', slug, talk),
+        filesNamed(iso(), [`spec-${slug}.md`, ...planOnlyNamedBySpec ? [`slices-${slug}.md`] : []], talk), stopped(wait(spec), 'main', talk));
+      if (!planOnlyNamedBySpec) {
+        nextTurn();
+        events.push(slashed(iso(), 'slice-plan', slug, talk), filesNamed(iso(), [`slices-${slug}.md`], talk), stopped(wait(plan), 'main', talk));
+      }
+      prs.forEach(({ asked, phases, prompts = {}, squash, reviews = [], publish = 'none', afterPublish = [] }, i) => {
+        const nn = String(i + 1).padStart(2, '0'), branch = `${slug}/${nn}-p${nn}`, sha = () => `${branch}#${made++}`;
+        const commitsAt = (count, subject) => Array.from({ length: count }, () => ({ ...plainCommit(iso(), branch, subject), commits: [{ sha: sha(), subject }] }));
+        const endTurn = () => stopped(iso(), branch), prEvents = [];
+        nextTurn();
+        prEvents.push(asked ? said(iso(), branch, `build PR ${nn}`) : prompted(iso(), branch));
+        for (const { phase, minutes, commits = 1 } of phases) {
+          (prompts[phase] ?? []).forEach((text, k) => prEvents.push(said(new Date(now + (k + 1) * 1000).toISOString(), branch, text)));
+          wait(minutes);
+          prEvents.push(...commitsAt(commits, `slice-tdd: ${SUBJECT[phase]}`));
+        }
+        if (squash !== 'not yet') {
+          wait(squash);
+          prEvents.push({ ...squashed(iso(), branch, 'main'), commits: [{ sha: sha(), subject: 'X works.', reset: 'main' }] });
+        }
+        prEvents.push(endTurn());
+        reviews.forEach(({ minutes, commits = 1 }, k) => {
+          nextTurn();
+          prEvents.push(said(iso(), branch, `fix ${nn}.${k}`));
+          wait(minutes);
+          prEvents.push(...commitsAt(commits, 'X works, fixed.'), endTurn());
+        });
+        if (publish === 'held') {
+          nextTurn();
+          prEvents.push(prompted(iso(), branch));
+          wait(HOLD_TURN_MINUTES);
+          prEvents.push(endTurn());
+        } else if (publish !== 'none') {
+          nextTurn();
+          prEvents.push(prompted(iso(), branch));
+          wait(publish);
+          prEvents.push(published(iso(), branch), endTurn());
+        }
+        afterPublish.forEach(({ minutes, commits = 1, running = false }, k) => {
+          nextTurn();
+          prEvents.push(said(iso(), branch, `send back ${nn}.${k}`));
+          wait(minutes);
+          prEvents.push(...commitsAt(commits, 'X works, again.'), published(iso(), branch, ['git push']));
+          if (!running) prEvents.push(endTurn());
+        });
+        events.push(...prEvents.map(e => ({ ...e, session: loop })));
+      });
+      return events;
+    }
+
+    const DONE = { phases: [{ phase: 'ACCEPT', minutes: 10 }, { phase: 'DESIGN', minutes: 10 }, { phase: 'RED', minutes: 5 }, { phase: 'GREEN', minutes: 10 }, { phase: 'HAND BACK', minutes: 5 }], squash: 5, publish: 3 };
+    function across(t, events, { judge, root = scratch(t) } = {}) {
+      const { log, out, data } = reportIn(root, events, undefined, { more: judge ? { FLOW_REPORT_JUDGE: judge } : {} });
+      return { root, log, out, data, page: openPage(data) };
+    }
+    const rowOf = (data, key, name) => data[key].find(row => row.name === name);
+    const figure = (median, max = median) => ({ median, max });
+
+    const midGreen = { squash: 'not yet', phases: [{ phase: 'ACCEPT', minutes: 200 }, { phase: 'DESIGN', minutes: 5 }, { phase: 'RED', minutes: 5 }, { phase: 'GREEN', minutes: 100, commits: 2 }] };
+    const inProgress = t => across(t, [
+      ...featureEvents('a', { spec: 10, plan: 10, prs: [DONE, DONE] }),
+      ...featureEvents('b', { spec: 20, plan: 20, prs: [DONE, DONE] }),
+      ...featureEvents('c', { spec: 30, plan: 30, prs: [DONE, DONE, midGreen] })]);
+
+    test('the report across features lists every feature in the log, counts them, and links each to its own page', t => {
+      const { out, data, page } = inProgress(t);
+      assert.deepEqual(data.features, ['a', 'b', 'c']);
+      assert.match(page.text, /\b3 features\b/);
+      for (const slug of ['a', 'b', 'c']) {
+        assert.match(page.html, new RegExp(`<a href="${slug}/index\\.html">${slug}</a>`));
+        assert.ok(fs.existsSync(path.join(out, slug, 'index.html')), `${slug}'s own page`);
+      }
+    });
+
+    test('across features, a step counts once it has ended, and a step still running is left out', t => {
+      const { data } = inProgress(t);
+      assert.deepEqual(rowOf(data, 'phases', 'ACCEPT').ms, figure(10 * MIN, 200 * MIN), "c's PR 03 ACCEPT has ended, so it counts");
+      assert.deepEqual([rowOf(data, 'phases', 'GREEN').ms, rowOf(data, 'phases', 'GREEN').featureCount], [figure(10 * MIN), 3], "c's PR 03 GREEN is still running");
+      assert.deepEqual(rowOf(data, 'steps', 'build').ms, figure(40 * MIN), "c's PR 03 build is still running");
+    });
+
+    test('a feature still in progress opens on its own, with its running PR so far', t => {
+      const { root, log } = inProgress(t);
+      const own = reportOn(root, log, 'c').data;
+      assert.deepEqual(own.prs.map(pr => pr.nn), ['01', '02', '03']);
+      assert.match(openPage(own).text, /PR 03 · .*GREEN 100m 2 commits/);
+    });
+
+    test('each step shows its running time across features, as a median and a max over the features that went through it', t => {
+      const pr = (accept, squash) => ({ phases: [{ phase: 'ACCEPT', minutes: accept }, { phase: 'HAND BACK', minutes: 5 }], squash });
+      const { data, page } = across(t, [
+        ...featureEvents('a', { spec: 30, plan: 12, prs: [pr(10, 4)] }),
+        ...featureEvents('b', { spec: 20, plan: 18, prs: [pr(22, 6)] }),
+        ...featureEvents('c', { spec: 40, plan: 25, prs: [pr(51, 9)] })]);
+      const accept = rowOf(data, 'phases', 'ACCEPT');
+      assert.deepEqual([accept.featureCount, accept.ms], [3, figure(22 * MIN, 51 * MIN)]);
+      assert.match(page.text, /ACCEPT: median 22m, max 51m \(3 features\)/);
+      const FIGURES = [['featureSteps', 'spec', 30, 40], ['featureSteps', 'plan', 18, 25], ['steps', 'build', 27, 56], ['steps', 'boundary', 6, 9]];
+      for (const [key, name, median, max] of FIGURES) {
+        assert.deepEqual([rowOf(data, key, name).featureCount, rowOf(data, key, name).ms], [3, figure(median * MIN, max * MIN)], name);
+        assert.match(page.text, new RegExp(`${name}: median ${median}m, max ${max}m \\(3 features\\)`));
+      }
+    });
+
+    test('each step shows its intervention count across features and how many features had any', t => {
+      const root = scratch(t);
+      const five = ['d1', 'd2', 'd3', 'd4', 'd5'], four = ['e1', 'e2', 'e3', 'e4'];
+      const judge = workingJudge(root, Object.fromEntries([...five, ...four].map(text => [text, 'correction'])));
+      const withPrompts = prompts => ({ ...DONE, prompts: { DESIGN: prompts } });
+      const { data, page } = across(t, [
+        ...featureEvents('a', { prs: [withPrompts(five)] }), ...featureEvents('b', { prs: [withPrompts(four)] }), ...featureEvents('c', { prs: [DONE] })],
+      { root, judge });
+      assert.deepEqual(rowOf(data, 'phases', 'DESIGN').interventions, { count: 9, features: 2 });
+      assert.match(page.text, /DESIGN: [^:]*9 interventions in 2 of 3 features/);
+      assert.equal(rowOf(data, 'phases', 'RED').interventions, undefined, 'a step with none shows no count, not 0');
+    });
+
+    test('each slice-tdd phase shows its commit count across features as a median and a max', t => {
+      const makeRoom = commits => ({ ...DONE, phases: [{ phase: 'ACCEPT', minutes: 10 }, { phase: 'MAKE ROOM', minutes: 6, commits }, { phase: 'HAND BACK', minutes: 5 }] });
+      const { data, page } = across(t, [
+        ...featureEvents('a', { prs: [makeRoom(2)] }), ...featureEvents('b', { prs: [makeRoom(4)] }), ...featureEvents('c', { prs: [makeRoom(11)] })]);
+      assert.deepEqual(rowOf(data, 'phases', 'MAKE ROOM').commits, figure(4, 11));
+      assert.match(page.text, /MAKE ROOM: median 6m \(3 features\) median 4 commits, max 11/);
+    });
+
+    test('cycle times show across features, grouped by what was delivered, in hours once they pass an hour', t => {
+      const asked = accept => ({ asked: true, phases: [{ phase: 'ACCEPT', minutes: accept }], squash: 5 });
+      const { data, page } = across(t, [
+        ...featureEvents('a', { prs: [asked(25)] }), ...featureEvents('b', { prs: [asked(36)] }), ...featureEvents('c', { prs: [asked(125)] })]);
+      const review = rowOf(data, 'cycles', 'slice review');
+      assert.deepEqual([review.featureCount, review.ms], [3, figure(41 * MIN, 130 * MIN)]);
+      assert.match(page.text, /request → slice review: median 41m, max 2h10m/);
+    });
+
+    test('a step some features never went through counts only the features that did, with no zeros', t => {
+      const { data, page } = across(t, [
+        ...featureEvents('a', { spec: 35, prs: [DONE] }), ...featureEvents('b', { prs: [DONE] }), ...featureEvents('c', { prs: [DONE] })]);
+      const spec = rowOf(data, 'featureSteps', 'spec');
+      assert.deepEqual([spec.featureCount, spec.ms], [1, figure(35 * MIN)]);
+      assert.match(page.text, /spec: median 35m \(1 of 3 features\)/);
+    });
+
+    test('after-publish rounds show across features, counting only the features that had any', t => {
+      const sentBack = minutes => ({ ...DONE, afterPublish: [{ minutes }] });
+      const { data, page } = across(t, [
+        ...featureEvents('a', { prs: [sentBack(10)] }), ...featureEvents('b', { prs: [sentBack(15)] }), ...featureEvents('c', { prs: [sentBack(20)] }),
+        ...featureEvents('d', { prs: [sentBack(30)] }), ...featureEvents('e', { prs: [DONE] }), ...featureEvents('f', { prs: [DONE] })]);
+      const after = rowOf(data, 'steps', 'after publish');
+      assert.deepEqual([after.featureCount, after.rounds, after.ms], [4, figure(1), figure(15 * MIN, 30 * MIN)]);
+      assert.match(page.text, /after publish: median 1 round, 15m \(4 of 6 features\)/);
+    });
+
+    test('review-fix rounds show across features', t => {
+      const fixed = reviews => ({ ...DONE, reviews });
+      const { data, page } = across(t, [
+        ...featureEvents('a', { prs: [fixed([{ minutes: 20 }])] }), ...featureEvents('b', { prs: [fixed([{ minutes: 15 }])] }),
+        ...featureEvents('c', { prs: [fixed([{ minutes: 10 }, { minutes: 10 }, { minutes: 10 }, { minutes: 10 }])] })]);
+      const fixes = rowOf(data, 'steps', 'review fixes');
+      assert.deepEqual([fixes.featureCount, fixes.rounds, fixes.ms.median], [3, figure(1, 4), 20 * MIN]);
+      assert.match(page.text, /review fixes: median 1 round, 20m; max 4 rounds/);
+    });
+
+    test("phases read in slice-tdd's order, whichever feature first went through each", t => {
+      const { data, page } = across(t, [
+        ...featureEvents('a', { prs: [{ ...DONE, phases: [{ phase: 'ACCEPT', minutes: 10 }, { phase: 'GREEN', minutes: 10 }] }] }),
+        ...featureEvents('b', { prs: [{ ...DONE, phases: [{ phase: 'ACCEPT', minutes: 10 }, { phase: 'MAKE ROOM', minutes: 5 }, { phase: 'GREEN', minutes: 10 }] }] })]);
+      assert.deepEqual(data.phases.map(p => p.name), ['ACCEPT', 'MAKE ROOM', 'GREEN']);
+      assert.match(page.text, /build: .*ACCEPT: .*MAKE ROOM: .*GREEN: .*boundary: /);
+    });
+
+    test('spec counts once its plan has started, and plan once the first PR branch appears', t => {
+      const { data } = across(t, [
+        ...featureEvents('x', { spec: 10, plan: 'named by the spec' }),
+        ...featureEvents('y', { spec: 20, plan: 15 }),
+        ...featureEvents('z', { spec: 30, plan: 25, prs: [DONE] })]);
+      assert.deepEqual(data.features, ['x', 'y', 'z']);
+      assert.deepEqual(['spec', 'plan'].map(step => [rowOf(data, 'featureSteps', step).featureCount, rowOf(data, 'featureSteps', step).ms]),
+        [[2, figure(20 * MIN, 30 * MIN)], [1, figure(25 * MIN)]]);
+    });
+
+    test("a held PR's review fixes are running until it is published", t => {
+      const { data } = across(t, [
+        ...featureEvents('a', { prs: [{ ...DONE, reviews: [{ minutes: 20 }] }] }), ...featureEvents('b', { prs: [{ ...DONE, reviews: [{ minutes: 30 }], publish: 'held' }] })]);
+      const fixes = rowOf(data, 'steps', 'review fixes');
+      assert.deepEqual([fixes.featureCount, fixes.ms], [1, figure(20 * MIN)]);
+    });
+
+    test('an after-publish round whose last turn has no Stop leaves the step out', t => {
+      const { data } = across(t, [
+        ...featureEvents('a', { prs: [{ ...DONE, afterPublish: [{ minutes: 10 }] }] }),
+        ...featureEvents('b', { prs: [{ ...DONE, afterPublish: [{ minutes: 30, running: true }] }] })]);
+      const after = rowOf(data, 'steps', 'after publish');
+      assert.deepEqual([after.featureCount, after.ms], [1, figure(10 * MIN)]);
+    });
+
+    test('an even count of samples takes the lower middle one as its median', t => {
+      const accept = minutes => ({ ...DONE, phases: [{ phase: 'ACCEPT', minutes }] });
+      const { data } = across(t, [...featureEvents('a', { prs: [accept(10)] }), ...featureEvents('b', { prs: [accept(20)] })]);
+      assert.deepEqual(rowOf(data, 'phases', 'ACCEPT').ms, figure(10 * MIN, 20 * MIN));
+    });
+
+    test('prompts the judge could not judge show as unjudged beside the figure', t => {
+      const { data, page } = across(t, [...featureEvents('a', { prs: [{ ...DONE, prompts: { DESIGN: ['p1', 'p2'] } }] }), ...featureEvents('b', { prs: [DONE] })]);
+      assert.deepEqual([rowOf(data, 'phases', 'DESIGN').unjudged, rowOf(data, 'phases', 'DESIGN').interventions], [2, undefined]);
+      assert.match(data.judgeProblem, /no judge at/);
+      assert.match(page.text, /DESIGN: [^:]*2 unjudged/);
+    });
+
+    test("each feature's page from the run across features is the one its own run writes", t => {
+      const root = scratch(t), judge = workingJudge(root, { d1: 'correction', e1: 'rework' });
+      const events = [...featureEvents('a', { spec: 10, prs: [{ ...DONE, prompts: { DESIGN: ['d1'] } }, DONE] }),
+        ...featureEvents('b', { prs: [{ ...DONE, prompts: { RED: ['e1'] }, afterPublish: [{ minutes: 10 }] }] })];
+      const { out, log } = across(t, events, { root, judge });
+      for (const slug of ['a', 'b']) {
+        const ownOut = path.join(root, `own-${slug}`);
+        const r = runReport([slug, '--log', log, '--out', ownOut], { cwd: root, more: { FLOW_REPORT_JUDGE: judge } });
+        assert.equal(r.status, 0, r.stderr);
+        assert.deepEqual({ ...readData(path.join(out, slug)), generated: '' }, { ...readData(ownOut), generated: '' }, slug);
+      }
+      assert.deepEqual(listed(readData(path.join(out, 'a'))), [['DESIGN', 'correction', 'd1']]);
+    });
+
+    test('a plan file named outside any plan run, on no PR, is not a feature', t => {
+      const { data } = across(t, [...featureEvents('a', { prs: [DONE] }), filesNamed('12:00', ['slices-x.md'], 'other'), stopped('12:01', 'main', 'other')]);
+      assert.deepEqual(data.features, ['a']);
+    });
+
+    test("run from the repo with no --out, the report across features goes beside the feature pages, and opens", t => {
+      const root = scratch(t), dir = repo(path.join(root, 'r')), cmux = fakeCmux(root), reports = path.join(dir, '.git/flow-log/report');
+      fs.mkdirSync(path.join(dir, '.git/flow-log'));
+      writeLog(path.join(dir, '.git/flow-log/events.jsonl'), featureEvents('a', { prs: [DONE] }));
+      const r = runReport([], { cwd: dir, ceiling: root, more: { PATH: cmux.PATH } });
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual([readData(reports).features, readData(path.join(reports, 'a')).feature], [['a'], 'a']);
+      assert.deepEqual(cmux.calls(), [`browser open file://${reports}/index.html`]);
+    });
+
+    test('a log with no feature in it says so instead of writing a page', t => {
+      const root = scratch(t), log = path.join(root, 'events.jsonl'), out = path.join(root, 'out');
+      writeLog(log, [prompted('10:00', 'main'), stopped('10:01', 'main')]);
+      const r = runReport(['--log', log, '--out', out], { cwd: root });
+      assert.deepEqual([r.status, fs.existsSync(out)], [1, false]);
+      assert.match(r.stderr, /no features in the log/);
+    });
   });
 });
 
@@ -1245,6 +1506,21 @@ describe('the page', () => {
     assert.match(page.text, /spec — plan — .*wall-clock.* spec → question 20s Dec 14 09:00 → Dec 14 09:00 · asked 'CSV &lt;only&gt;' PR 03 → slice review 47m Dec 14 10:02 → Dec 14 10:49 · asked 'build PR 03' PR 01 · a /);
     assert.doesNotMatch(page.html, /<only>/);
     assert.doesNotMatch(openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [PR] }).text, /wall-clock|→ question/);
+  });
+
+  test('a cycle of an hour or more reads in hours and minutes', () => {
+    const cycle = ms => ({ where: 'PR 01', delivered: 'slice review', start: local(9, 0), end: local(10, 5), ms, startedBy: 'build it' });
+    const page = openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [], cycles: [cycle(65 * 60000 + 59999), cycle(59 * 60000 + 59999), cycle(130 * 60000)] });
+    assert.match(page.text, /PR 01 → slice review 1h05m .*PR 01 → slice review 59m .*PR 01 → slice review 2h10m /);
+  });
+
+  test('the page across features shows a step no feature went through as —, and no cycles section when there are none', () => {
+    const ms = { median: 10 * 60000, max: 10 * 60000 };
+    const page = openPage({ v: 1, generated: local(12, 0), features: ['a', 'b'], cycles: [],
+      featureSteps: [{ name: 'plan', featureCount: 2, ms }], phases: [], steps: [{ name: 'build', featureCount: 1, ms }] });
+    assert.equal(page.title, 'across features');
+    assert.match(page.text, /spec — plan: median 10m \(2 features\) .*build: median 10m \(1 of 2 features\) boundary — review fixes — publish — after publish — ?$/);
+    assert.doesNotMatch(page.text, /cycles|request →/);
   });
 
   test('a long quote is cut at 200 characters, its whitespace collapsed', () => {
