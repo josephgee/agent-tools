@@ -52,9 +52,17 @@ time, less waits on you:
 - **build** — the branch's first event to the last phase's end (with no slice-tdd phase, its last
   commit before the squash);
 - **boundary** — build's end to the squash: the first commit reset onto a branch at or after it;
-- **review fixes** — each turn after the squash, before the approving one, that commits to the
-  branch is a round; the step runs from the first round's start to the last round's end, shown
-  with its rounds;
+- **review fixes** — the work you send back at slice-loop's review stop, round by round, shown as
+  after publish's are. A round opens at your prompt in a turn after the squash, before the
+  approving one, that touches the branch, and closes at the Stop of a turn that commits to it —
+  the agent re-presenting — or at the last touching turn's Stop when a turn that doesn't touch it
+  follows. An amend counts as a commit. The step's commits are its rounds' sum, but its time is a
+  span — the first round's start (the squash, when held) to the last round's end — unlike after
+  publish's sum. Known limits: an amend followed by a question that isn't "publish or hold?"
+  splits the round, and your reply opens the next one unjudged; back-to-back no-commit
+  re-presentations merge into one round; a side request answered on the branch counts as a
+  no-commit round; a push landing a turn after "publish" (a held earlier PR's question, or a red
+  fix before approval) makes the "publish" turn a round;
 - **publish** — the squash to the first `gh pr create` after it naming the branch (`--head`, or none
   from the branch itself), else such a `git push`; its time and its waits leave out review fixes'.
 - **after publish** — the work you send back once the PR is published, round by round, each round
@@ -62,14 +70,14 @@ time, less waits on you:
   after publish that touches the branch — commits to it, pushes it unforced, or stops on it having
   committed or pushed to no other branch — and closes at the branch's unforced push, or at the last
   touching turn's Stop when a turn that doesn't touch it follows. A turn a harness message opened
-  starts none. The step's time and commits are its rounds' sums; your prompts inside a round are
-  its interventions, the one that started it never judged. A held or by-hand PR has none. Known
-  limits: a send-back on the same branch with no push between merges into the open round; a
-  no-commit question answered from a later branch, without switching, gets no round; commits carry
-  no session, so a round counts any commit to the branch in its time, and commits outside any round
-  count nowhere; a branch only pushed counts as published, as for publish; a correction can land on
-  a shorter next-PR phase that straddles the round; the steps add up to the PR's time only through
-  publish.
+  starts none. The step's time and commits are its rounds' sums. In both steps your prompts inside a
+  round are listed under that round, the one that started it never judged. A held or by-hand PR has
+  none. Known limits: a send-back on the same branch with no push between merges into the open
+  round; a no-commit question answered from a later branch, without switching, gets no round;
+  commits carry no session, so a round counts any commit to the branch in its time, and commits
+  outside any round count nowhere; a branch only pushed counts as published, as for publish; a
+  correction can land on a shorter next-PR phase that straddles the round; the steps add up to the
+  PR's time only through publish.
 
 Before the PRs, the page shows the feature's **spec** and **plan** steps, with the same running
 time less waits on you. A step opens when the main session invokes feature-spec or slice-plan — a
