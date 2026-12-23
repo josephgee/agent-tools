@@ -98,6 +98,21 @@ navigator skill, or when it has no slice-tdd commit or skill call and its first 
 turn that squashed it. Logs written before the hook recorded resets and pushes read boundary, review
 fixes and publish as absent.
 
+### Lead time
+
+Under the title, the page shows the feature's **lead time**, plan to merged: the time its plan step
+and every PR's slice-loop steps were running, less waits on you, with time two of them ran at once
+counted once. The spec is left out; it shows only as its own step. The log has no merge, so a
+feature counts as merged once every PR built by the agent is published and no step is running; until
+then it reads `lead time — (still open)`. A feature with no plan step reads `lead time —`. By-hand PRs
+are left out, and the lead time says so: `5h12m (excludes 1 by-hand PR)`; with every PR by hand it is
+the plan alone. Known limits:
+
+- between PRs — one published, the next not yet cut — the feature reads closed, its lead time short:
+  nothing in the log says how many PRs the plan has;
+- a by-hand PR's publish isn't detected, so a feature whose last PR is by hand closes once its
+  built PRs publish.
+
 ### Cycles
 
 Between spec and plan and the PRs, the page lists the feature's **cycles** in time order: each
@@ -157,7 +172,8 @@ once per feature, each cycle once, grouped by what it delivered — with how man
 through it, "(k of n features)" when not all did. Phases add their commit counts, review fixes and
 after publish their rounds, every step its interventions and how many of those features had any.
 An even count's median is the lower middle sample; a max equal to the median isn't repeated.
-Times past an hour read as `2h10m`, on a feature's page as well, for cycles.
+Times past an hour read as `2h10m`, on a feature's page as well. Above spec and plan, **lead time**
+shows as `plan → merged` over the features that have one, noting the by-hand PRs it leaves out.
 
 A step counts once it has ended, so a step still running is left out: a PR's build and its last
 reached phase until the squash, review fixes until publish, after publish until its last round's

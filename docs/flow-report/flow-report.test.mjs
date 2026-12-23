@@ -160,7 +160,7 @@ describe('the report', () => {
     const data = reportFor(t, OVERNIGHT);
     const design = data.prs[0].phases.find(p => p.phase === 'DESIGN'), tidy = data.prs[0].phases.find(p => p.phase === 'TIDY');
     assert.deepEqual([design.ms, design.waitedMs, tidy.ms, tidy.waitedMs], [35 * 60000, 900 * 60000, 25 * 60000, 0]);
-    assert.match(openPage(data).text, /DESIGN 35m .* · 900m waiting on you TIDY 25m /);
+    assert.match(openPage(data).text, /DESIGN 35m .* · 15h00m waiting on you TIDY 25m /);
   });
 
   test('waits on you are taken out of the phase they fall in', async t => {
@@ -347,7 +347,7 @@ describe('the report', () => {
     const data = reportFor(t, DEMO_PUBLISHED, 'demo');
     assert.deepEqual(data.prs[0].steps, [
       ...DEMO_BUILT, step('publish', '11:06', '11:22', 3 * 60000, 13 * 60000)]);
-    assert.match(openPage(data).text, /build 60m .*ACCEPT 10m .*HAND BACK 5m .*boundary 6m .*publish 3m /);
+    assert.match(openPage(data).text, /build 1h00m .*ACCEPT 10m .*HAND BACK 5m .*boundary 6m .*publish 3m /);
   });
 
   test("the user's slice review sending fixes back shows as review-fix rounds with their time", t => {
@@ -369,6 +369,16 @@ describe('the report', () => {
     assert.deepEqual(pr.steps, [
       step('build', '17:00', '17:50', 50 * 60000, 0), step('boundary', '17:50', '17:55', 5 * 60000, 0), step('publish', '17:55', nextDay('09:03'), 8 * 60000, 900 * 60000)]);
     assertStepsCover(pr);
+  });
+
+  test("a PR's page data carries only what the page reads", t => {
+    const data = reportFor(t, DEMO_TWO_FIXES, 'demo');
+    const [pr] = data.prs, keysOf = objects => [...new Set(objects.map(o => Object.keys(o).sort().join(' ')))];
+    assert.deepEqual(Object.keys(pr).sort(), ['branch', 'nn', 'phases', 'slug', 'start', 'steps']);
+    assert.deepEqual(keysOf(pr.phases), ['commits end ms phase start waitedMs']);
+    assert.deepEqual(keysOf(pr.steps), ['end ms start step waitedMs', 'commits end ms rounds start step waitedMs']);
+    assert.deepEqual(keysOf(pr.steps.flatMap(s => s.rounds ?? [])), ['commits end ms session start startedBy waitedMs']);
+    assert.deepEqual(keysOf(data.cycles), ['delivered end ms start startedBy where']);
   });
 
   test('a step a PR never went through is absent, not zero', t => {
@@ -403,7 +413,7 @@ describe('the report', () => {
     assert.deepEqual([build.start, build.end, boundary.start, boundary.end],
       ['2026-12-14T16:16:23.929Z', '2026-12-14T17:44:29.068Z', '2026-12-14T17:44:29.068Z', '2026-12-14T17:49:39.127Z']);
     for (const pr of data.prs) assertStepsCover(pr);
-    assert.match(openPage(data).text.split('PR 02')[0], /build 79m .*boundary 5m /);
+    assert.match(openPage(data).text.split('PR 02')[0], /build 1h19m .*boundary 5m /);
   });
 
   test('loop steps open and close on the events the hook marked', async t => {
@@ -508,7 +518,7 @@ describe('the report', () => {
     const span = { start: at('13:00'), end: at('14:00'), ms: 60 * 60000, waitedMs: 0, commits: 3 };
     assert.deepEqual(afterPublishOf(data.prs[0]), { step: 'after publish', ...span, rounds: [{ ...span, startedBy: SEND_BACK, session: 's' }] });
     assert.deepEqual(stepNames(data.prs[0]), ['build', 'boundary', 'publish', 'after publish']);
-    assert.match(openPage(data).text, /after publish 60m 1 round · 3 commits .*round 1 60m 3 commits .* · started by 'reviewer says the retry loop swallows errors'/);
+    assert.match(openPage(data).text, /after publish 1h00m 1 round · 3 commits .*round 1 1h00m 3 commits .* · started by 'reviewer says the retry loop swallows errors'/);
   });
 
   test('after-publish rounds start at a send-back prompt and end when the agent comes back', async t => {
@@ -1147,77 +1157,78 @@ ${ANSWER_BY_KINDS}`);
     assert.ok(!fs.existsSync(path.join(bare, '.git/flow-log')), 'nothing written into the repo');
   });
 
-  describe('across features', () => {
-    const MIN = 60000;
-    const SUBJECT = { ACCEPT: 'acceptance tests for x', DESIGN: 'design for x', 'MAKE ROOM': 'make room for x', RED: 'red for x',
-      GREEN: 'green complete for x', TIDY: 'tidy for x', REVIEW: 'review done for x', 'HAND BACK': 'hand back x' };
-    const slashed = (when, skill, slug, session) => said(when, 'main', `/${skill} ${slug}`, session);
-    const filesNamed = (when, files, session) => ({ v: 1, t: at(when), event: 'PostToolUse', session, branch: 'main', tool: 'Bash', command: 'git add -A', files });
+  const MIN = 60000;
+  const SUBJECT = { ACCEPT: 'acceptance tests for x', DESIGN: 'design for x', 'MAKE ROOM': 'make room for x', RED: 'red for x',
+    GREEN: 'green complete for x', TIDY: 'tidy for x', REVIEW: 'review done for x', 'HAND BACK': 'hand back x' };
+  const slashed = (when, skill, slug, session) => said(when, 'main', `/${skill} ${slug}`, session);
+  const filesNamed = (when, files, session) => ({ v: 1, t: at(when), event: 'PostToolUse', session, branch: 'main', tool: 'Bash', command: 'git add -A', files });
 
-    const MINUTES_BETWEEN_TURNS = 1, HOLD_TURN_MINUTES = 1;
-    function featureEvents(slug, { start = '2026-12-14T09:00:00.000Z', spec, plan = 10, prs = [] } = {}) {
-      let now = Date.parse(start), made = 0;
-      const iso = () => new Date(now).toISOString(), wait = m => { now += m * MIN; return iso(); }, nextTurn = () => wait(MINUTES_BETWEEN_TURNS);
-      const talk = slug, loop = `${slug}-loop`, events = [], planOnlyNamedBySpec = plan === 'named by the spec';
-      if (spec !== undefined) events.push(slashed(iso(), 'feature-spec', slug, talk),
-        filesNamed(iso(), [`spec-${slug}.md`, ...planOnlyNamedBySpec ? [`slices-${slug}.md`] : []], talk), stopped(wait(spec), 'main', talk));
-      if (!planOnlyNamedBySpec) {
-        nextTurn();
-        events.push(slashed(iso(), 'slice-plan', slug, talk), filesNamed(iso(), [`slices-${slug}.md`], talk), stopped(wait(plan), 'main', talk));
+  const MINUTES_BETWEEN_TURNS = 1, HOLD_TURN_MINUTES = 1;
+  function featureEvents(slug, { start = '2026-12-14T09:00:00.000Z', spec, plan = 10, prs = [] } = {}) {
+    let now = Date.parse(start), made = 0;
+    const iso = () => new Date(now).toISOString(), wait = m => { now += m * MIN; return iso(); }, nextTurn = () => wait(MINUTES_BETWEEN_TURNS);
+    const talk = slug, loop = `${slug}-loop`, events = [], planOnlyNamedBySpec = plan === 'named by the spec';
+    if (spec !== undefined) events.push(slashed(iso(), 'feature-spec', slug, talk),
+      filesNamed(iso(), [`spec-${slug}.md`, ...planOnlyNamedBySpec ? [`slices-${slug}.md`] : []], talk), stopped(wait(spec), 'main', talk));
+    if (!planOnlyNamedBySpec) {
+      nextTurn();
+      events.push(slashed(iso(), 'slice-plan', slug, talk), filesNamed(iso(), [`slices-${slug}.md`], talk), stopped(wait(plan), 'main', talk));
+    }
+    prs.forEach(({ asked, navigator, phases, prompts = {}, squash, reviews = [], publish = 'none', afterPublish = [] }, i) => {
+      const nn = String(i + 1).padStart(2, '0'), branch = `${slug}/${nn}-p${nn}`, sha = () => `${branch}#${made++}`;
+      const commitsAt = (count, subject) => Array.from({ length: count }, () => ({ ...plainCommit(iso(), branch, subject), commits: [{ sha: sha(), subject }] }));
+      const endTurn = () => stopped(iso(), branch), prEvents = [];
+      nextTurn();
+      prEvents.push(asked ? said(iso(), branch, `build PR ${nn}`) : prompted(iso(), branch));
+      if (navigator) prEvents.push(skillCalled(iso(), branch, 'navigator'));
+      for (const { phase, minutes, commits = 1 } of phases) {
+        (prompts[phase] ?? []).forEach((text, k) => prEvents.push(said(new Date(now + (k + 1) * 1000).toISOString(), branch, text)));
+        wait(minutes);
+        prEvents.push(...commitsAt(commits, `slice-tdd: ${SUBJECT[phase]}`));
       }
-      prs.forEach(({ asked, phases, prompts = {}, squash, reviews = [], publish = 'none', afterPublish = [] }, i) => {
-        const nn = String(i + 1).padStart(2, '0'), branch = `${slug}/${nn}-p${nn}`, sha = () => `${branch}#${made++}`;
-        const commitsAt = (count, subject) => Array.from({ length: count }, () => ({ ...plainCommit(iso(), branch, subject), commits: [{ sha: sha(), subject }] }));
-        const endTurn = () => stopped(iso(), branch), prEvents = [];
+      if (squash !== 'not yet') {
+        wait(squash);
+        prEvents.push({ ...squashed(iso(), branch, 'main'), commits: [{ sha: sha(), subject: 'X works.', reset: 'main' }] });
+      }
+      prEvents.push(endTurn());
+      reviews.forEach(({ minutes, commits = 1 }, k) => {
         nextTurn();
-        prEvents.push(asked ? said(iso(), branch, `build PR ${nn}`) : prompted(iso(), branch));
-        for (const { phase, minutes, commits = 1 } of phases) {
-          (prompts[phase] ?? []).forEach((text, k) => prEvents.push(said(new Date(now + (k + 1) * 1000).toISOString(), branch, text)));
-          wait(minutes);
-          prEvents.push(...commitsAt(commits, `slice-tdd: ${SUBJECT[phase]}`));
-        }
-        if (squash !== 'not yet') {
-          wait(squash);
-          prEvents.push({ ...squashed(iso(), branch, 'main'), commits: [{ sha: sha(), subject: 'X works.', reset: 'main' }] });
-        }
-        prEvents.push(endTurn());
-        reviews.forEach(({ minutes, commits = 1 }, k) => {
-          nextTurn();
-          prEvents.push(said(iso(), branch, `fix ${nn}.${k}`));
-          wait(minutes);
-          prEvents.push(...commitsAt(commits, 'X works, fixed.'), endTurn());
-        });
-        if (publish === 'held') {
-          nextTurn();
-          prEvents.push(prompted(iso(), branch));
-          wait(HOLD_TURN_MINUTES);
-          prEvents.push(endTurn());
-        } else if (publish !== 'none') {
-          nextTurn();
-          prEvents.push(prompted(iso(), branch));
-          wait(publish);
-          prEvents.push(published(iso(), branch), endTurn());
-        }
-        afterPublish.forEach(({ minutes, commits = 1, running = false }, k) => {
-          nextTurn();
-          prEvents.push(said(iso(), branch, `send back ${nn}.${k}`));
-          wait(minutes);
-          prEvents.push(...commitsAt(commits, 'X works, again.'), published(iso(), branch, ['git push']));
-          if (!running) prEvents.push(endTurn());
-        });
-        events.push(...prEvents.map(e => ({ ...e, session: loop })));
+        prEvents.push(said(iso(), branch, `fix ${nn}.${k}`));
+        wait(minutes);
+        prEvents.push(...commitsAt(commits, 'X works, fixed.'), endTurn());
       });
-      return events;
-    }
+      if (publish === 'held') {
+        nextTurn();
+        prEvents.push(prompted(iso(), branch));
+        wait(HOLD_TURN_MINUTES);
+        prEvents.push(endTurn());
+      } else if (publish !== 'none') {
+        nextTurn();
+        prEvents.push(prompted(iso(), branch));
+        wait(publish);
+        prEvents.push(published(iso(), branch), endTurn());
+      }
+      afterPublish.forEach(({ minutes, commits = 1, running = false }, k) => {
+        nextTurn();
+        prEvents.push(said(iso(), branch, `send back ${nn}.${k}`));
+        wait(minutes);
+        prEvents.push(...commitsAt(commits, 'X works, again.'), published(iso(), branch, ['git push']));
+        if (!running) prEvents.push(endTurn());
+      });
+      events.push(...prEvents.map(e => ({ ...e, session: loop })));
+    });
+    return events;
+  }
 
-    const DONE = { phases: [{ phase: 'ACCEPT', minutes: 10 }, { phase: 'DESIGN', minutes: 10 }, { phase: 'RED', minutes: 5 }, { phase: 'GREEN', minutes: 10 }, { phase: 'HAND BACK', minutes: 5 }], squash: 5, publish: 3 };
-    function across(t, events, { judge, root = scratch(t) } = {}) {
-      const { log, out, data } = reportIn(root, events, undefined, { more: judge ? { FLOW_REPORT_JUDGE: judge } : {} });
-      return { root, log, out, data, page: openPage(data) };
-    }
-    const rowOf = (data, key, name) => data[key].find(row => row.name === name);
-    const figure = (median, max = median) => ({ median, max });
+  const DONE = { phases: [{ phase: 'ACCEPT', minutes: 10 }, { phase: 'DESIGN', minutes: 10 }, { phase: 'RED', minutes: 5 }, { phase: 'GREEN', minutes: 10 }, { phase: 'HAND BACK', minutes: 5 }], squash: 5, publish: 3 };
+  function across(t, events, { judge, root = scratch(t) } = {}) {
+    const { log, out, data } = reportIn(root, events, undefined, { more: judge ? { FLOW_REPORT_JUDGE: judge } : {} });
+    return { root, log, out, data, page: openPage(data) };
+  }
+  const rowOf = (data, key, name) => data[key].find(row => row.name === name);
+  const figure = (median, max = median) => ({ median, max });
 
+  describe('across features', () => {
     const midGreen = { squash: 'not yet', phases: [{ phase: 'ACCEPT', minutes: 200 }, { phase: 'DESIGN', minutes: 5 }, { phase: 'RED', minutes: 5 }, { phase: 'GREEN', minutes: 100, commits: 2 }] };
     const inProgress = t => across(t, [
       ...featureEvents('a', { spec: 10, plan: 10, prs: [DONE, DONE] }),
@@ -1245,7 +1256,7 @@ ${ANSWER_BY_KINDS}`);
       const { root, log } = inProgress(t);
       const own = reportOn(root, log, 'c').data;
       assert.deepEqual(own.prs.map(pr => pr.nn), ['01', '02', '03']);
-      assert.match(openPage(own).text, /PR 03 · .*GREEN 100m 2 commits/);
+      assert.match(openPage(own).text, /PR 03 · .*GREEN 1h40m 2 commits/);
     });
 
     test('each step shows its running time across features, as a median and a max over the features that went through it', t => {
@@ -1405,6 +1416,105 @@ ${ANSWER_BY_KINDS}`);
       assert.match(r.stderr, /no features in the log/);
     });
   });
+
+  describe('lead time', () => {
+    const built = accept => ({ phases: [{ phase: 'ACCEPT', minutes: accept }, { phase: 'DESIGN', minutes: 10 }, { phase: 'RED', minutes: 5 },
+      { phase: 'GREEN', minutes: 20 }, { phase: 'HAND BACK', minutes: 5 }], squash: 5, publish: 3 });
+    const PR_01 = built(120), PR_02 = built(72), FIXED_52 = { reviews: [{ minutes: 52 }] };
+    const leadOf = (t, events, feature = 'feat') => {
+      const data = reportFor(t, events, feature);
+      return { data, text: openPage(data).text };
+    };
+
+    test("a feature's page shows its lead time, the sum of its plan's and its PRs' slice-loop steps, review fixes included", t => {
+      const { data, text } = leadOf(t, featureEvents('feat', { plan: 24, prs: [PR_01, { ...PR_02, ...FIXED_52 }] }));
+      assert.deepEqual(data.leadTime, { ms: 364 * MIN });
+      assert.match(text, /lead time 6h04m(?! \()/);
+    });
+
+    test('the spec is left out of lead time, and still shows as its own step', t => {
+      const { data, text } = leadOf(t, featureEvents('feat', { spec: 40, plan: 24, prs: [PR_01, { ...PR_02, ...FIXED_52 }] }));
+      assert.equal(data.leadTime?.ms, 364 * MIN);
+      assert.match(text, /lead time 6h04m .*spec 40m /);
+    });
+
+    test('a feature whose last PR has not reached its end shows no lead time, and says it is still open', async t => {
+      const rows = [
+        ['held', { ...PR_02, publish: 'held' }],
+        ['not published', { ...PR_02, publish: 'none' }],
+        ['not squashed', { ...PR_02, squash: 'not yet' }],
+        ['an after-publish round running', { ...PR_02, afterPublish: [{ minutes: 10, running: true }] }],
+      ];
+      for (const [what, last] of rows)
+        await t.test(what, t => {
+          const { data, text } = leadOf(t, featureEvents('feat', { plan: 24, prs: [PR_01, last] }));
+          assert.deepEqual(data.leadTime, { open: true });
+          assert.match(text, /lead time — \(still open\)/);
+        });
+    });
+
+    test('a feature whose plan has cut no PR yet is still open', t => {
+      const { data, text } = leadOf(t, featureEvents('feat', { plan: 24 }));
+      assert.deepEqual(data.leadTime, { open: true });
+      assert.match(text, /lead time — \(still open\)/);
+    });
+
+    test('a feature still open notes the by-hand PRs its lead time will leave out', t => {
+      const { text } = leadOf(t, featureEvents('feat', { plan: 24, prs: [{ ...built(30), navigator: true }, { ...PR_02, publish: 'held' }] }));
+      assert.match(text, /lead time — \(still open\) \(excludes 1 by-hand PR\)/);
+    });
+
+    test('time two PRs spend at once counts once: an after-publish round on PR 01 while PR 02 builds', t => {
+      const A = 'feat/01-a', B = 'feat/02-b';
+      const { data, text } = leadOf(t, [...featureEvents('feat', { plan: 24 }),
+        prompted('10:00', A), committed('10:20', A, 'acceptance tests for x'), committed('10:30', A, 'hand back x'), squashed('10:35', A, 'main'), stopped('10:36', A),
+        prompted('10:40', A), published('10:42', A), stopped('10:43', A),
+        prompted('11:00', B), committed('11:20', B, 'acceptance tests for x'), stopped('11:21', B),
+        said('11:30', A, 'reviewer says rename x'), plainCommit('11:40', A, 'rename x'), published('11:45', A, ['git push']), stopped('11:46', A),
+        prompted('11:50', B), committed('12:10', B, 'hand back x'), squashed('12:15', B, A), stopped('12:16', B),
+        prompted('12:20', B), published('12:22', B), stopped('12:23', B)]);
+      assert.deepEqual(data.prs.map(pr => pr.steps.map(s => [s.step, s.ms / MIN])), [
+        [['build', 30], ['boundary', 5], ['publish', 3], ['after publish', 15]],
+        [['build', 57], ['boundary', 5], ['publish', 3]]], 'the log is what the test means it to be');
+      assert.equal(data.leadTime?.ms, (24 + 38 + 65) * MIN, 'the 15m round falls inside PR 02 build and is not added again');
+      assert.match(text, /lead time 2h07m/);
+    });
+
+    test('a feature with no plan step shows its lead time as —, not as still open', t => {
+      const { data, text } = leadOf(t, DEMO_PUBLISHED, 'demo');
+      assert.equal(data.leadTime, undefined);
+      assert.match(text, /lead time —(?! \()/);
+    });
+
+    test('a by-hand PR is left out of lead time, and the lead time says so', t => {
+      const { data, text } = leadOf(t, featureEvents('feat', { plan: 24, prs: [PR_01, PR_02, { ...built(30), navigator: true }] }));
+      assert.deepEqual(data.leadTime, { ms: 312 * MIN, excludesByHand: 1 });
+      assert.match(text, /lead time 5h12m \(excludes 1 by-hand PR\)/);
+      assert.match(text, /PR 03 · by hand/);
+    });
+
+    const SIX = [['a', 92, 15], ['b', 152], ['c', 212, 25], ['d', 242], ['e', 272, 35], ['f', 332]];
+    const sixFeatures = (extra = {}) => SIX.flatMap(([slug, accept, spec]) => featureEvents(slug, { spec, prs: [built(accept), ...extra[slug] ?? []] }));
+
+    test('the page across features shows lead time as a median and a max over the features that have one', t => {
+      const { data, page } = across(t, sixFeatures());
+      assert.deepEqual(data.leadTime, { featureCount: 6, ms: figure(270 * MIN, 390 * MIN) });
+      assert.match(page.text, /plan → merged: median 4h30m, max 6h30m \(6 features\)/);
+    });
+
+    test('across features, a feature still open is not counted, and a by-hand PR left out is noted', t => {
+      const { data, page } = across(t, [...sixFeatures({ f: [{ ...built(30), navigator: true }] }),
+        ...featureEvents('g', { prs: [{ ...built(10), publish: 'held' }] })]);
+      assert.deepEqual(data.leadTime, { featureCount: 6, ms: figure(270 * MIN, 390 * MIN), excludesByHand: 1 });
+      assert.match(page.text, /plan → merged: median 4h30m, max 6h30m \(6 of 7 features\) excludes 1 by-hand PR/);
+    });
+
+    test('across features, with every feature still open, lead time reads —', t => {
+      const { data, page } = across(t, [...featureEvents('a', { prs: [{ ...built(10), publish: 'held' }] }), ...featureEvents('b', { prs: [{ ...built(10), squash: 'not yet' }] })]);
+      assert.equal(data.leadTime, undefined);
+      assert.match(page.text, /lead time plan → merged — spec /);
+    });
+  });
 });
 
 describe('the page', () => {
@@ -1482,7 +1592,7 @@ describe('the page', () => {
     const page = openPage({ v: 1, feature: 'feat', generated: local(16, 0), prs: [
       pr('01', [{ step: 'after publish', ...span([13, 0], [15, 20], 80 * 60000, 3), rounds }]), pr('02', [])] });
     const [first, second] = page.text.split('PR 02');
-    assert.match(first, /publish — after publish 80m 2 rounds · 3 commits Dec 14 13:00 → Dec 14 15:20 round 1 60m 3 commits Dec 14 13:00 → Dec 14 14:00 · started by 'reviewer says &lt;the&gt; retry loop swallows errors' round 2 20m 0 commits Dec 14 15:00 → Dec 14 15:20 · started by 'is it bounded\?' ?$/);
+    assert.match(first, /publish — after publish 1h20m 2 rounds · 3 commits Dec 14 13:00 → Dec 14 15:20 round 1 1h00m 3 commits Dec 14 13:00 → Dec 14 14:00 · started by 'reviewer says &lt;the&gt; retry loop swallows errors' round 2 20m 0 commits Dec 14 15:00 → Dec 14 15:20 · started by 'is it bounded\?' ?$/);
     assert.match(second, /publish — after publish — ?$/);
     assert.doesNotMatch(page.html, /<the>/);
   });
@@ -1494,7 +1604,7 @@ describe('the page', () => {
       span([13, 0], [13, 10], 10 * 60000, 1, { startedBy: 'rename it', session: 's' })];
     const page = openPage({ v: 1, feature: 'feat', generated: local(16, 0), prs: [{ nn: '01', slug: 'a', branch: 'feat/01-a', start: local(9, 0), phases: [],
       steps: [{ step: 'review fixes', ...span([12, 5], [13, 10], 65 * 60000, 3), rounds }] }] });
-    assert.match(page.text, /review fixes 65m 2 rounds · 3 commits Dec 14 12:05 → Dec 14 13:10 round 1 40m 2 commits Dec 14 12:05 → Dec 14 12:45 · started by 'split it' 1 intervention 1 correction: 'no, keep the header' round 2 10m 1 commit Dec 14 13:00 → Dec 14 13:10 · started by 'rename it' publish — /);
+    assert.match(page.text, /review fixes 1h05m 2 rounds · 3 commits Dec 14 12:05 → Dec 14 13:10 round 1 40m 2 commits Dec 14 12:05 → Dec 14 12:45 · started by 'split it' 1 intervention 1 correction: 'no, keep the header' round 2 10m 1 commit Dec 14 13:00 → Dec 14 13:10 · started by 'rename it' publish — /);
   });
 
   test('the page lists the cycles after spec and plan, before the PRs, as wall-clock times, and none when there are none', () => {
@@ -1506,6 +1616,13 @@ describe('the page', () => {
     assert.match(page.text, /spec — plan — .*wall-clock.* spec → question 20s Dec 14 09:00 → Dec 14 09:00 · asked 'CSV &lt;only&gt;' PR 03 → slice review 47m Dec 14 10:02 → Dec 14 10:49 · asked 'build PR 03' PR 01 · a /);
     assert.doesNotMatch(page.html, /<only>/);
     assert.doesNotMatch(openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [PR] }).text, /wall-clock|→ question/);
+  });
+
+  test("a step past an hour reads in hours on a feature's page", () => {
+    const { text } = openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [
+      { nn: '01', slug: 'a', branch: 'feat/01-a', start: local(9, 0), phases: [
+        { phase: 'ACCEPT', start: local(9, 0), end: local(10, 15), ms: 75 * 60000, waitedMs: 0, commits: 1 }] }] });
+    assert.match(text, /ACCEPT 1h15m /);
   });
 
   test('a cycle of an hour or more reads in hours and minutes', () => {

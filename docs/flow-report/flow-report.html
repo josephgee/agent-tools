@@ -13,7 +13,7 @@ main{max-width:900px;margin:0 auto;padding:16px}
 h1{font-size:19px;margin:0 0 4px}
 h2{font-size:15px;margin:0 0 8px}
 .meta{color:var(--muted);font-size:12px}
-.pr,.feature-steps,.features,.cycles{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:14px 0}
+.pr,.feature-steps,.features,.cycles,.lead-time,.lead-time-across{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:14px 0}
 table{width:100%;border-collapse:collapse;font-size:13px}
 td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
 td.time,td.commits{text-align:right;font-variant-numeric:tabular-nums}
@@ -31,15 +31,15 @@ tr.phase+tr.interventions td{padding-left:40px}
 <script src="data.js"></script>
 <script>
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const minutes = ms => `${Math.floor(ms / 60000)}m`;
 const pad = n => String(n).padStart(2, '0');
-const took = ms => ms < 60000 ? `${Math.floor(ms / 1000)}s` : ms < 3600000 ? minutes(ms) : `${Math.floor(ms / 3600000)}h${pad(Math.floor(ms / 60000) % 60)}m`;
+const toMinute = ms => ms < 3600000 ? `${Math.floor(ms / 60000)}m` : `${Math.floor(ms / 3600000)}h${pad(Math.floor(ms / 60000) % 60)}m`;
+const toSecond = ms => ms < 60000 ? `${Math.floor(ms / 1000)}s` : toMinute(ms);
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const local = iso => { const d = new Date(iso); return `${d.toDateString().slice(4, 10)} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
 const FEATURE_STEPS = ['spec', 'plan'];
 const STEPS = ['build', 'boundary', 'review fixes', 'publish', 'after publish'];
-const range = s => `${esc(local(s.start))} → ${esc(local(s.end))}${s.waitedMs > 0 ? ` · ${minutes(s.waitedMs)} waiting on you` : ''}`;
+const range = s => `${esc(local(s.start))} → ${esc(local(s.end))}${s.waitedMs > 0 ? ` · ${toMinute(s.waitedMs)} waiting on you` : ''}`;
 const row = (name, time, count, meta, kind) => `<tr class="${kind}"><td>${esc(name)}</td><td class="time">${time}</td><td class="commits">${count}</td><td class="meta">${meta}</td></tr>`;
 const KINDS = [['correction', 'corrections'], ['retry', 'retries'], ['rework', 'rework']];
 const quote = text => { const said = String(text).replace(/\s+/g, ' ').trim(); return `'${esc(said.length > 200 ? `${said.slice(0, 200)}…` : said)}'`; };
@@ -53,19 +53,24 @@ const interventionRows = s => {
     s.unjudged > 0 ? `${s.unjudged} unjudged` : ''].filter(Boolean);
   return lines.length ? `<tr class="interventions"><td colspan="4">${lines.map(line => `<div>${line}</div>`).join('')}</td></tr>` : '';
 };
-const phaseRow = p => row(p.phase, minutes(p.ms), count(p.commits, 'commit', 'commits'), range(p), 'phase') + interventionRows(p);
+const phaseRow = p => row(p.phase, toMinute(p.ms), count(p.commits, 'commit', 'commits'), range(p), 'phase') + interventionRows(p);
 const stepCount = s => [s.rounds?.length ? count(s.rounds.length, 'round', 'rounds') : '', s.commits !== undefined ? count(s.commits, 'commit', 'commits') : ''].filter(Boolean).join(' · ');
-const roundRow = (r, i) => row(`round ${i + 1}`, minutes(r.ms), count(r.commits, 'commit', 'commits'), `${range(r)} · started by ${quote(r.startedBy)}`, 'round') + interventionRows(r);
+const roundRow = (r, i) => row(`round ${i + 1}`, toMinute(r.ms), count(r.commits, 'commit', 'commits'), `${range(r)} · started by ${quote(r.startedBy)}`, 'round') + interventionRows(r);
 const roundRows = s => (s.rounds ?? []).map(roundRow).join('');
-const stepRow = (name, s) => s ? row(name, minutes(s.ms), stepCount(s), range(s), 'step') + roundRows(s) + interventionRows(s) : row(name, '—', '', '', 'step');
-const cycleRow = c => row(`${c.where} → ${c.delivered}`, took(c.ms), '', `${range(c)} · asked ${quote(c.startedBy)}`, 'cycle');
+const stepRow = (name, s) => s ? row(name, toMinute(s.ms), stepCount(s), range(s), 'step') + roundRows(s) + interventionRows(s) : row(name, '—', '', '', 'step');
+const cycleRow = c => row(`${c.where} → ${c.delivered}`, toSecond(c.ms), '', `${range(c)} · asked ${quote(c.startedBy)}`, 'cycle');
 const cyclesSection = (cycles, rowOf, note) => cycles?.length ? `<section class="cycles"><h2>cycles</h2><p class="meta">${note}</p><table>${cycles.map(rowOf).join('')}</table></section>` : '';
 const stepRows = pr => STEPS.map(name => stepRow(name, pr.steps?.find(s => s.step === name)) + (name === 'build' ? pr.phases.map(phaseRow).join('') : '')).join('');
 
+const byHandNote = n => n > 0 ? `excludes ${count(n, 'by-hand PR', 'by-hand PRs')}` : '';
+const leadLine = lead => {
+  const time = !lead ? '—' : lead.open ? '— (still open)' : toMinute(lead.ms), note = byHandNote(lead?.excludesByHand);
+  return `<p class="lead-time">lead time ${time}${note ? ` (${note})` : ''}</p>`;
+};
 const problemLine = data => data.judgeProblem ? `<p class="problem">Some prompts went unjudged: ${esc(data.judgeProblem)}</p>` : '';
 const featureView = data =>
   `<h1>${esc(data.feature)}</h1><p class="meta">the spec and plan steps, then each PR's slice-loop steps, slice-tdd's phases inside build: running time less time waiting on you, and each phase's commit count · written ${esc(local(data.generated))}</p>` +
-  problemLine(data) +
+  leadLine(data.leadTime) + problemLine(data) +
   `<section class="feature-steps"><h2>spec and plan</h2><table>${FEATURE_STEPS.map(name => stepRow(name, data.featureSteps?.find(s => s.step === name))).join('')}</table></section>` +
   cyclesSection(data.cycles, cycleRow, "each request to what it delivered, labelled by what that was: wall-clock time, waits included, unlike the steps' running time") +
   data.prs.map(pr => `<section class="pr"><h2>PR ${esc(pr.nn)} · ${pr.byHand ? 'by hand · ' : ''}${esc(pr.slug)}</h2>
@@ -74,12 +79,12 @@ const featureView = data =>
 
 const features = n => count(n, 'feature', 'features');
 const beyondMedian = (f, max) => f.max !== f.median ? max : '';
-const timeSpread = ms => `median ${took(ms.median)}${beyondMedian(ms, `, max ${took(ms.max)}`)}`;
-const roundSpread = (rounds, ms) => `median ${count(rounds.median, 'round', 'rounds')}, ${took(ms.median)}${beyondMedian(rounds, `; max ${count(rounds.max, 'round', 'rounds')}`)}`;
+const timeSpread = ms => `median ${toSecond(ms.median)}${beyondMedian(ms, `, max ${toSecond(ms.max)}`)}`;
+const roundSpread = (rounds, ms) => `median ${count(rounds.median, 'round', 'rounds')}, ${toSecond(ms.median)}${beyondMedian(rounds, `; max ${count(rounds.max, 'round', 'rounds')}`)}`;
 const commitSpread = commits => commits ? `median ${count(commits.median, 'commit', 'commits')}${beyondMedian(commits, `, max ${commits.max}`)}` : '';
 const covered = (f, total) => f.featureCount === total ? features(total) : `${f.featureCount} of ${features(total)}`;
 const figureNotes = f => [f.interventions ? `${count(f.interventions.count, 'intervention', 'interventions')} in ${f.interventions.features} of ${features(f.featureCount)}` : '',
-  f.unjudged > 0 ? `${f.unjudged} unjudged` : ''].filter(Boolean).join(' · ');
+  f.unjudged > 0 ? `${f.unjudged} unjudged` : '', byHandNote(f.excludesByHand)].filter(Boolean).join(' · ');
 const acrossRow = (name, f, total, kind) => !f ? row(name, '—', '', '', kind)
   : row(`${name}:`, `${f.rounds ? roundSpread(f.rounds, f.ms) : timeSpread(f.ms)} (${covered(f, total)})`, commitSpread(f.commits), figureNotes(f), kind);
 const acrossView = data => {
@@ -89,6 +94,7 @@ const acrossView = data => {
   return `<div class="across"><h1>across features</h1><p class="meta">${features(total)}: each step's running time less time waiting on you, over the features that went through it; a step still running is left out · written ${esc(local(data.generated))}</p>` +
     problemLine(data) +
     `<section class="features"><h2>features</h2><ul>${data.features.map(f => `<li><a href="${esc(f)}/index.html">${esc(f)}</a></li>`).join('')}</ul></section>` +
+    `<section class="lead-time-across"><h2>lead time</h2><table>${acrossRow('plan → merged', data.leadTime, total, 'step')}</table></section>` +
     `<section class="feature-steps"><h2>spec and plan</h2><table>${FEATURE_STEPS.map(name => acrossRow(name, named(data.featureSteps, name), total, 'step')).join('')}</table></section>` +
     cyclesSection(data.cycles, c => acrossRow(`request → ${c.name}`, c, total, 'cycle'), 'each request to what it delivered: wall-clock time, waits included') +
     `<section class="pr"><h2>slice-loop steps, slice-tdd's phases inside build</h2><table>${stepsWithPhases}</table></section></div>`;
