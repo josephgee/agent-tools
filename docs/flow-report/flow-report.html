@@ -39,7 +39,7 @@ const local = iso => { const d = new Date(iso); return `${d.toDateString().slice
 
 const FEATURE_STEPS = ['spec', 'plan'];
 const STEPS = ['build', 'boundary', 'review fixes', 'publish', 'after publish'];
-const range = s => `${esc(local(s.start))} → ${esc(local(s.end))}${s.waitedMs > 0 ? ` · ${toMinute(s.waitedMs)} not running` : ''}`;
+const range = s => `${esc(local(s.start))} → ${esc(local(s.end))}${s.idleMs > 0 ? ` · ${toMinute(s.idleMs)} not running` : ''}`;
 const row = (name, time, count, meta, kind) => `<tr class="${kind}"><td>${esc(name)}</td><td class="time">${time}</td><td class="commits">${count}</td><td class="meta">${meta}</td></tr>`;
 const KINDS = [['correction', 'corrections'], ['retry', 'retries'], ['rework', 'rework']];
 const quote = text => { const said = String(text).replace(/\s+/g, ' ').trim(); return `'${esc(said.length > 200 ? `${said.slice(0, 200)}…` : said)}'`; };
