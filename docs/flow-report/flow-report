@@ -153,22 +153,21 @@ function merged(spans) {
 
 function phasesOf(prEvents, waits) {
   const ends = [];
-  let furthest = -1;
+  let furthest = -1, commitsSoFar = 0;
   for (const { t, commits } of prEvents) {
     for (const { subject } of commits) {
+      commitsSoFar++;
       const rank = rankOf(subject);
       if (rank < 0 || rank < furthest) continue;
       furthest = rank;
-      ends[rank] = t;
+      ends[rank] = { end: t, commitsThrough: commitsSoFar };
     }
   }
-  const reached = PHASE_END_SUBJECTS.map(([phase], rank) => ({ phase, end: ends[rank] })).filter(({ end }) => end !== undefined);
-  let from = prEvents[0].t;
-  return reached.map(({ phase, end }) => {
-    const start = from;
-    from = end;
+  const reached = PHASE_END_SUBJECTS.map(([phase], rank) => ({ phase, ...ends[rank] })).filter(({ end }) => end !== undefined);
+  return reached.map(({ phase, end, commitsThrough }, i) => {
+    const before = reached[i - 1], start = before?.end ?? prEvents[0].t;
     const waitedMs = overlapMs(waits, Date.parse(start), Date.parse(end));
-    return { phase, start, end, ms: Date.parse(end) - Date.parse(start) - waitedMs, waitedMs };
+    return { phase, start, end, ms: Date.parse(end) - Date.parse(start) - waitedMs, waitedMs, commits: commitsThrough - (before?.commitsThrough ?? 0) };
   });
 }
 

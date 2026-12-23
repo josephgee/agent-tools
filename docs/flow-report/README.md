@@ -1,6 +1,6 @@
 # flow-report
 
-How long each slice-tdd phase took on a finished feature, from a log Claude Code's hooks keep.
+How long each slice-tdd phase took on a finished feature, and how many commits it made, from a log Claude Code's hooks keep.
 A tool you run, not part of any skill.
 
 ## Install the hook, once
@@ -36,7 +36,9 @@ branches, `<feature-slug>/NN-<slug>`, and writes `index.html` and `data.js` to
 Each PR lists the slice-tdd phases its commits mark, in order, with the time each took: from the
 end of the phase before it (the first, from the branch's first logged event) to its own last
 commit. A commit counts only on the branch that first recorded it, and a commit for a phase
-already passed changes nothing. A phase's time leaves out the time the agent waited on you: from a
+already passed moves no phase's end. Beside the time is the phase's commit count: every commit
+recorded after the phase before it ended, up to and including its own last one, so a commit that
+sets no phase counts in the next phase to end, and one after the last phase counts nowhere. A phase's time leaves out the time the agent waited on you: from a
 session's last Stop to your next prompt, less any time a subagent or another session's turn on the
 branch was still working. The page notes that wait beside the phase's range.
 
