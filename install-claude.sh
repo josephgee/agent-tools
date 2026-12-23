@@ -15,8 +15,9 @@
 #
 # The flow hook (docs/flow-report/flow-hook) is part of what this repo provides: it logs
 # each Claude Code session so docs/flow-report can show where a feature's time went. It
-# goes into ~/.claude/settings.json, merging and never clobbering. It needs node, and is
-# skipped with a note when node isn't on PATH.
+# goes into ~/.claude/settings.json, merging and never clobbering. It needs git and node 18
+# or later that runs from PATH; without them it is skipped with the reason. Without the
+# claude CLI it installs, with a note that flow-report will leave prompts unjudged.
 #
 # What gets installed: with no selection, everything — every non-legacy skill and the
 # hooks. Otherwise the union of what's selected: --skills (every non-legacy skill),
@@ -127,12 +128,29 @@ install_flow_hook() {
     printf '  would install the flow hook (%s install)\n' "$flow_hook"
     return 0
   fi
-  if ! command -v node >/dev/null 2>&1; then
-    printf '  skip  flow hook — node not found on PATH\n'
+  local problem
+  problem="$(flow_hook_problem)"
+  if [ -n "$problem" ]; then
+    printf '  skip  flow hook — %s\n' "$problem"
     return 0
   fi
   printf '  '
   "$flow_hook" install 2>&1 || printf '  skip  flow hook — not installed (above); fix it, then run --hooks\n'
+  command -v claude >/dev/null 2>&1 ||
+    printf '  note  claude CLI not found on PATH — flow-report will leave interventions and cycles unjudged\n'
+}
+
+# Why the flow hook can't run here, or nothing. The hook and the report run on whichever
+# node is first on PATH, so a node that fails to start (a version-manager shim with no
+# version set, say) is caught here, with its own error, rather than on every hook event.
+flow_hook_problem() {
+  command -v git >/dev/null 2>&1 || { echo 'git not found on PATH'; return; }
+  command -v node >/dev/null 2>&1 || { echo 'node not found on PATH'; return; }
+  local out rc=0
+  out="$(node -e 'process.exit(Number(process.versions.node.split(".")[0]) < 18 ? 3 : 0)' 2>&1)" || rc=$?
+  if [ "$rc" -eq 3 ]; then echo "node $(node --version 2>/dev/null) is older than 18"
+  elif [ "$rc" -ne 0 ]; then echo "node on PATH ($(command -v node)) does not run: $(printf '%s' "$out" | head -n 1)"
+  fi
 }
 
 # Each requested extra, after the given separator.

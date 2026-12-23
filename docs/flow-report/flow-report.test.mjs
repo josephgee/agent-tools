@@ -2232,6 +2232,35 @@ describe("the repo's installer", () => {
       else assert.equal(fs.existsSync(settings), false);
     });
   }
+  for (const { name, node, says } of [
+    { name: 'a node that cannot run, such as a broken version-manager shim, skips the hook with its error',
+      node: `#!/bin/sh\necho 'mise ERROR no version set for node' >&2\nexit 1\n`, says: /skip {2}flow hook — node on PATH \(.*\) does not run: mise ERROR no version set for node/ },
+    { name: 'a node older than 18 skips the hook and names its version',
+      node: `#!/bin/sh\ncase "$1" in --version) echo v16.20.0 ;; *) exit 3 ;; esac\n`, says: /skip {2}flow hook — node v16\.20\.0 is older than 18/ },
+  ]) {
+    test(name, t => {
+      const root = scratch(t), home = path.join(root, 'home'), bin = path.join(root, 'bin'), skills = path.join(root, 'skills');
+      fs.mkdirSync(home);
+      fs.mkdirSync(bin);
+      fs.writeFileSync(path.join(bin, 'node'), node, { mode: 0o755 });
+      const r = run(INSTALLER, ['--target', skills, '--hooks', 'grill-me'], { cwd: root, more: { HOME: home, PATH: `${bin}:${process.env.PATH}` } });
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, says);
+      assert.equal(fs.existsSync(path.join(home, '.claude/settings.json')), false);
+      assert.equal(fs.existsSync(path.join(skills, 'grill-me')), true);
+    });
+  }
+  test('without the claude CLI, the hook installs and the installer says the report will leave prompts unjudged', t => {
+    const root = scratch(t), home = path.join(root, 'home'), bin = path.join(root, 'bin');
+    fs.mkdirSync(home);
+    fs.mkdirSync(bin);
+    for (const tool of ['bash', 'node', 'git', 'dirname', 'cat', 'sed', 'awk', 'grep', 'ln', 'mkdir', 'readlink', 'printf'])
+      { const found = spawnSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim(); if (found.startsWith('/')) fs.symlinkSync(found, path.join(bin, tool)); }
+    const r = run(INSTALLER, ['--hooks'], { cwd: root, more: { HOME: home, PATH: bin } });
+    assert.equal(r.status, 0, r.stderr);
+    assertFlowHookAdded(JSON.parse(fs.readFileSync(path.join(home, '.claude/settings.json'), 'utf8')));
+    assert.match(r.stdout, /note {2}claude CLI not found on PATH — flow-report will leave interventions and cycles unjudged/);
+  });
   test('a full install over a settings file it cannot parse links every skill, leaves the file, says so, and exits 0', t => {
     const root = scratch(t), home = path.join(root, 'home'), skills = path.join(root, 'skills');
     const settings = path.join(home, '.claude/settings.json');

@@ -111,6 +111,10 @@ existing directory or a symlink pointing elsewhere. Re-running is safe.
 ./install-claude.sh --target .claude/skills slice-tdd   # project-scoped install
 ```
 
+The hooks need git and node 18 or later on PATH; the installer checks, and skips them with the
+reason if either is missing or node won't start. `flow-report` also uses the `claude` CLI to label
+prompts; without it they read as unjudged.
+
 Prefer the manual `ln -s` recipes below if you're on another harness, or want to see exactly
 what gets linked.
 
