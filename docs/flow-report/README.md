@@ -27,7 +27,7 @@ each `git push` or `gh pr create` it starts, on any line: up to 200 characters o
 starts with it, and each `spec-<name>.md` or `slices-<name>.md` it names, on any line, by file name.
 A subagent launch logs the first 1000 characters of its prompt, and a Stop the last 1000 of the
 agent's last message, from the payload or else the transcript's last 256 KB (nothing, if no
-assistant text is in them); no report reads either yet. Never tool output.
+assistant text is in them); the report reads the Stop's, and none reads the subagent's yet. Never tool output.
 
 ## Read a feature's report
 
@@ -144,15 +144,11 @@ session's last Stop before your next one, so a Stop while background work runs s
 Its time is wall-clock, waits included, unlike the steps'. A cycle is a PR's when it stops on the
 PR's branch, else when you asked on it; else the spec's or plan's when that step's run in the same
 session holds its Stop; else not the feature's. A by-hand PR's cycles aren't listed, nor is a
-request with no Stop after it. The log holds none of the agent's words, so what a cycle delivered
-is inferred: in spec, a **question**; in plan, a **plan to agree** once `slices-<feature>.md` has
-been named, else a question; in a PR, a **slice review** from the squash until publish, a **gate**
-while ACCEPT is its last finished phase, else a question. Known limits: a side answer takes its
-step's label; a question during DESIGN before the gate reads as gate; a departure re-running the
-gate reads as question; after "publish", the next PR's strategy question reads as question on the
-previous PR, and after "hold" as slice review; in slice-plan the cycle after "yes" reads as plan to
-agree; cycles after publish read as question; a user interrupt (no Stop) merges two requests into
-one cycle; internal mode never shows a gate.
+request with no Stop after it. The judge (see Interventions) labels each cycle by its ending Stop's
+logged last message alone: a **question**, a **gate**, a **slice review**, a **plan to agree**, or
+**other**. A cycle the judge couldn't label reads **unjudged**; one whose Stop logged no message (a
+log from before the hook recorded it) reads **no message logged** and isn't sent. Known limit: a
+user interrupt (no Stop) merges two requests into one cycle.
 
 ### Interventions
 
@@ -166,12 +162,14 @@ in that session. Answering a question as asked, a go-ahead or a new request is n
 
 The judge is `flow-judge` beside the report, or the executable `FLOW_REPORT_JUDGE` names. It reads
 `{"prompts":[{id, step, text, previous}]}` on stdin and writes `{"verdicts":[{id, kind}]}`, kind
-`correction`, `retry`, `rework` or `none`. `flow-judge` asks Claude Haiku through `claude -p`
+`correction`, `retry`, `rework` or `none`. Cycles go in their own calls: `{"messages":[{id, text}]}`
+in, `text` the Stop's last message and nothing else, and the same `verdicts` out, kind `question`,
+`gate`, `slice review`, `plan to agree` or `other`. `flow-judge` asks Claude Haiku through `claude -p`
 (hooks off, no tools, no saved session, run outside any repo), up to 25 prompts a call — so a
 first report costs a few Haiku calls and needs `claude` signed in. Verdicts are cached in
 `verdicts.jsonl` beside the log, keyed by the judge's bytes and exactly what it was shown, so a rerun
-asks nothing new, and changing the judge judges everything again. If the judge fails, the report
-still writes the page: the prompts it couldn't judge show as `N unjudged`, the page and stderr say
+asks nothing new, and any edit to `flow-judge` judges every cached prompt and cycle again. If the judge fails, the report
+still writes the page: the prompts it couldn't judge show as `N unjudged`, its cycles as unjudged, the page and stderr say
 why, nothing about them is cached, and the next run tries again. Known limits:
 
 - a prompt in no step's time (between a spec and a plan run, before a PR's first event) is not judged;

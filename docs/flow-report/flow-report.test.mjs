@@ -96,6 +96,7 @@ const at = when => when.endsWith('Z') ? when : onDay(14, when);
 const prompted = (when, branch, session = 's') => ({ v: 1, t: at(when), event: 'UserPromptSubmit', session, branch });
 const said = (when, branch, prompt, session = 's') => ({ ...prompted(when, branch, session), prompt });
 const stopped = (when, branch, session = 's') => ({ v: 1, t: at(when), event: 'Stop', session, branch });
+const stoppedSaying = (when, branch, last_message, session = 's') => ({ ...stopped(when, branch, session), last_message });
 const ranBash = (when, branch, command, { session = 's', ...more } = {}) => ({ v: 1, t: at(when), event: 'PostToolUse', session, branch, tool: 'Bash', command, ...more });
 const committed = (when, branch, subject, sha = `${branch}@${when}`) => ranBash(when, branch, 'git commit -qam x', { commits: [{ sha, subject: `slice-tdd: ${subject}` }] });
 const filesNamed = (when, files, session) => ranBash(when, 'main', 'git add -A', { session, files });
@@ -372,7 +373,8 @@ describe('the report', () => {
   });
 
   test("a PR's page data carries only what the page reads", t => {
-    const data = reportFor(t, DEMO_TWO_FIXES, 'demo');
+    const root = scratch(t), saying = DEMO_TWO_FIXES.map(e => e.event === 'Stop' ? { ...e, last_message: SLICE_MSG } : e);
+    const { data } = judgedReport(root, saying, labellingJudge(root));
     const [pr] = data.prs, keysOf = objects => [...new Set(objects.map(o => Object.keys(o).sort().join(' ')))];
     assert.deepEqual(Object.keys(pr).sort(), ['branch', 'nn', 'phases', 'slug', 'start', 'steps']);
     assert.deepEqual(keysOf(pr.phases), ['commits end ms phase start waitedMs']);
@@ -751,89 +753,81 @@ describe('the report', () => {
   });
 
   const atSecond = (time, second) => `${at(time).slice(0, 17)}${second}.000Z`;
-  const cycle = (where, delivered, start, end, ms, startedBy) => ({ where, delivered, start: at(start), end: at(end), ms, startedBy });
+  const cycle = (where, start, end, ms, startedBy, delivered = 'no message logged') => ({ where, start: at(start), end: at(end), ms, startedBy, delivered });
+  const labelled = (delivered, shown) => ({ ...shown, delivered });
+  const SLICE_MSG = 'PR 03 is ready for your review: the CSV export, squashed onto its base.';
+  const GATE_MSG = 'Here is the design for the CSV export. Agree to it, or tell me what to change?';
+  const QUESTION_MSG = 'Should the timezone column go last, or stay where it is?';
+  const PLAN_MSG = 'Here is the plan: three PRs, the export first. Agree to it?';
+  const DONE_MSG = 'Published: the PR is open.';
+  const LABELS = { [SLICE_MSG]: 'slice review', [GATE_MSG]: 'gate', [QUESTION_MSG]: 'question', [PLAN_MSG]: 'plan to agree', [DONE_MSG]: 'other' };
+  const labellingJudge = (dir, more = {}, options) => workingJudge(dir, { ...LABELS, ...more }, options);
   const NOTIFIED = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>';
   const PEER_DONE = 'Another Claude session sent a message:\n<agent-message from="fork">done</agent-message>';
   const DEMO_C = 'demo/03-c';
 
   test('the feature view lists a feature\'s cycles in order, each with its label and time', t => {
-    const ANSWER = 'CSV only';
-    const data = reportFor(t, [
-      invoked('08:50', 'feature-spec', 'a'), filesNamed('08:51', ['spec-demo.md'], 'a'), stopped('08:55', 'main', 'a'),
-      said(atSecond('09:00', '00'), 'main', ANSWER, 'a'), stopped(atSecond('09:00', '20'), 'main', 'a'),
-      invoked('10:00', 'slice-plan', 'b'), filesNamed('10:05', ['slices-demo.md'], 'b'), stopped('10:12', 'main', 'b'),
+    const ANSWER = 'CSV only', root = scratch(t);
+    const { data } = judgedReport(root, [
+      invoked('08:50', 'feature-spec', 'a'), filesNamed('08:51', ['spec-demo.md'], 'a'), stoppedSaying('08:55', 'main', QUESTION_MSG, 'a'),
+      said(atSecond('09:00', '00'), 'main', ANSWER, 'a'), stoppedSaying(atSecond('09:00', '20'), 'main', QUESTION_MSG, 'a'),
+      invoked('10:00', 'slice-plan', 'b'), filesNamed('10:05', ['slices-demo.md'], 'b'), stoppedSaying('10:12', 'main', PLAN_MSG, 'b'),
       said('11:00', DEMO, 'build PR 01'), skillCalled('11:01', DEMO),
-      ...builtThroughSquash(DEMO, [['11:10', 'acceptance tests for x'], ['11:20', 'design for x'], ['11:35', 'hand back x'], ['11:40']]), stopped('11:41', DEMO)], 'demo');
+      ...builtThroughSquash(DEMO, [['11:10', 'acceptance tests for x'], ['11:20', 'design for x'], ['11:35', 'hand back x'], ['11:40']]), stoppedSaying('11:41', DEMO, SLICE_MSG)],
+    labellingJudge(root));
     assert.deepEqual(data.cycles?.map(c => [c.where, c.delivered, c.ms]), [
       ['spec', 'question', 5 * 60000], ['spec', 'question', 20000], ['plan', 'plan to agree', 12 * 60000], ['PR 01', 'slice review', 41 * 60000]]);
     assert.match(openPage(data).text, /spec → question 5m .*spec → question 20s .*plan → plan to agree 12m .*PR 01 → slice review 41m .*PR 01 · /);
   });
 
-  test('a cycle runs from a request to the delivery it ends at, labelled by what was delivered', async t => {
+  test('a cycle runs from a request to the Stop it ends at', async t => {
     const A = DEMO, Y = DEMO_Y;
     const rows = [
-      ['slice review: a request ending at the boundary\'s squash, subagents and all', [
+      ['a request runs to the Stop it ends at, subagents and all', [
         said('10:02', DEMO_C, 'build PR 03'), skillCalled('10:03', DEMO_C), ...subagent('10:05', '10:30', DEMO_C),
         ...builtThroughSquash(DEMO_C, [['10:10', 'acceptance tests for c'], ['10:20', 'design for c'], ['10:35', 'green complete for c'], ['10:45', 'hand back c'], ['10:48']]),
         stopped('10:49', DEMO_C)],
-        [cycle('PR 03', 'slice review', '10:02', '10:49', 47 * 60000, 'build PR 03')]],
-      ['question: an answer in a spec step', [
+        [cycle('PR 03', '10:02', '10:49', 47 * 60000, 'build PR 03')]],
+      ['an answer in a spec step runs to the Stop it ends at', [
         invoked('08:50', 'feature-spec'), filesNamed('08:51', ['spec-demo.md'], 's'), stopped('08:55', 'main'),
         said(atSecond('09:00', '00'), 'main', 'CSV only'), stopped(atSecond('09:00', '20'), 'main')],
-        [cycle('spec', 'question', '08:50', '08:55', 5 * 60000, '/feature-spec demo'),
-          cycle('spec', 'question', atSecond('09:00', '00'), atSecond('09:00', '20'), 20000, 'CSV only')]],
-      ['gate: a request ending after the acceptance tests, before the design commit', [
-        committed('09:50', DEMO_C, 'acceptance tests for c'), said('10:00', DEMO_C, 'go'), stopped('10:25', DEMO_C),
-        said('10:40', DEMO_C, 'yes'), ...builtThroughSquash(DEMO_C, [['10:45', 'design for c'], ['11:00', 'hand back c'], ['11:05']]), stopped('11:06', DEMO_C)],
-        [cycle('PR 03', 'gate', '10:00', '10:25', 25 * 60000, 'go'), cycle('PR 03', 'slice review', '10:40', '11:06', 26 * 60000, 'yes')]],
-      ['question: a request ending after the design commit, before the squash, is past the gate', [
-        committed('09:50', DEMO_C, 'acceptance tests for c'), committed('10:00', DEMO_C, 'design for c'),
-        said('10:10', DEMO_C, 'go on'), stopped('10:20', DEMO_C)],
-        [cycle('PR 03', 'question', '10:10', '10:20', 10 * 60000, 'go on')]],
-      ['plan to agree: a request ending once the plan file is named', [
-        invoked('07:50', 'slice-plan'), stopped('07:51', 'main'),
-        said('08:00', 'main', 'three slices'), filesNamed('08:05', ['slices-demo.md'], 's'), stopped('08:12', 'main')],
-        [cycle('plan', 'question', '07:50', '07:51', 60000, '/slice-plan demo'), cycle('plan', 'plan to agree', '08:00', '08:12', 12 * 60000, 'three slices')]],
+        [cycle('spec', '08:50', '08:55', 5 * 60000, '/feature-spec demo'),
+          cycle('spec', atSecond('09:00', '00'), atSecond('09:00', '20'), 20000, 'CSV only')]],
       ['background work: a Stop while a subagent runs stays inside the cycle', [
         said('10:00', A, 'run it in the background'), ...subagent('10:01', '10:18', A), stopped('10:05', A),
         said('10:20', A, NOTIFIED), stopped('10:30', A), said('10:40', A, 'next'), stopped('10:41', A)],
-        [cycle('PR 01', 'question', '10:00', '10:30', 30 * 60000, 'run it in the background'), cycle('PR 01', 'question', '10:40', '10:41', 60000, 'next')]],
-      ['a cycle after publish is not slice review', [
-        said('10:00', A, 'build PR 01'), skillCalled('10:01', A),
-        ...builtThroughSquash(A, [['10:10', 'acceptance tests for x'], ['10:20', 'design for x'], ['11:00', 'hand back x'], ['11:06']]), stopped('11:07', A),
-        said('11:20', A, 'publish'), published('11:22', A), stopped('11:23', A)],
-        [cycle('PR 01', 'slice review', '10:00', '11:07', 67 * 60000, 'build PR 01'), cycle('PR 01', 'question', '11:20', '11:23', 3 * 60000, 'publish')]],
+        [cycle('PR 01', '10:00', '10:30', 30 * 60000, 'run it in the background'), cycle('PR 01', '10:40', '10:41', 60000, 'next')]],
       ['a harness-opened turn opens no cycle, and one after a request stays in its cycle', [
         said('09:50', A, NOTIFIED), stopped('09:55', A),
         said('10:00', A, 'build it'), stopped('10:10', A), said('10:12', A, PEER_DONE), stopped('10:15', A)],
-        [cycle('PR 01', 'question', '10:00', '10:15', 15 * 60000, 'build it')]],
+        [cycle('PR 01', '10:00', '10:15', 15 * 60000, 'build it')]],
       ['a by-hand PR\'s cycles are dropped', [
         said('10:00', A, 'build PR 01'), stopped('10:05', A),
         said('13:00', Y, 'drive with me'), skillCalled('13:01', Y, 'navigator'), plainCommit('13:20', Y, 'step'), stopped('13:30', Y)],
-        [cycle('PR 01', 'question', '10:00', '10:05', 5 * 60000, 'build PR 01')]],
+        [cycle('PR 01', '10:00', '10:05', 5 * 60000, 'build PR 01')]],
       ['a plain-text request before the Skill call is still the spec\'s or the plan\'s', [
         said('09:00', 'main', 'spec the csv export'), skillCalled('09:01', 'main', 'feature-spec'), filesNamed('09:02', ['spec-demo.md'], 's'), stopped('09:10', 'main'),
         said('10:00', 'main', 'now plan it'), skillCalled('10:01', 'main', 'slice-plan'), filesNamed('10:05', ['slices-demo.md'], 's'), stopped('10:20', 'main')],
-        [cycle('spec', 'question', '09:00', '09:10', 10 * 60000, 'spec the csv export'),
-          cycle('plan', 'plan to agree', '10:00', '10:20', 20 * 60000, 'now plan it')]],
+        [cycle('spec', '09:00', '09:10', 10 * 60000, 'spec the csv export'),
+          cycle('plan', '10:00', '10:20', 20 * 60000, 'now plan it')]],
       ['a request on a PR\'s branch that stops off every PR\'s branch stays that PR\'s', [
         said('10:00', A, 'check out main'), stopped('10:05', 'main')],
-        [cycle('PR 01', 'question', '10:00', '10:05', 5 * 60000, 'check out main')]],
+        [cycle('PR 01', '10:00', '10:05', 5 * 60000, 'check out main')]],
       ['a request on one PR\'s branch that stops on another\'s is the Stop\'s PR', [
         said('10:00', A, 'switch to PR 03'), stopped('10:05', DEMO_C)],
-        [cycle('PR 03', 'question', '10:00', '10:05', 5 * 60000, 'switch to PR 03')]],
+        [cycle('PR 03', '10:00', '10:05', 5 * 60000, 'switch to PR 03')]],
       ['a cycle in none of the feature\'s steps is not listed', [
         said('09:00', 'main', 'what next?'), stopped('09:01', 'main'), said('09:10', 'other/01-z', 'fix z'), stopped('09:20', 'other/01-z'),
         said('10:00', A, 'build PR 01'), stopped('10:05', A)],
-        [cycle('PR 01', 'question', '10:00', '10:05', 5 * 60000, 'build PR 01')]],
+        [cycle('PR 01', '10:00', '10:05', 5 * 60000, 'build PR 01')]],
       ['a request with no Stop after it is not listed', [
         said('10:00', A, 'build PR 01'), stopped('10:05', A), said('10:10', A, 'and then?')],
-        [cycle('PR 01', 'question', '10:00', '10:05', 5 * 60000, 'build PR 01')]],
+        [cycle('PR 01', '10:00', '10:05', 5 * 60000, 'build PR 01')]],
       ['a cycle in another session during a spec run is not the spec\'s', [
         invoked('09:00', 'feature-spec', 'a'), filesNamed('09:01', ['spec-demo.md'], 'a'), stopped('09:05', 'main', 'a'),
         said('09:10', 'main', 'unrelated', 'o'), stopped('09:12', 'main', 'o'),
         said('09:20', 'main', 'CSV only', 'a'), stopped('09:30', 'main', 'a')],
-        [cycle('spec', 'question', '09:00', '09:05', 5 * 60000, '/feature-spec demo'), cycle('spec', 'question', '09:20', '09:30', 10 * 60000, 'CSV only')]],
+        [cycle('spec', '09:00', '09:05', 5 * 60000, '/feature-spec demo'), cycle('spec', '09:20', '09:30', 10 * 60000, 'CSV only')]],
     ];
     for (const [what, events, cycles] of rows)
       await t.test(what, t => assert.deepEqual(reportFor(t, events, 'demo').cycles, cycles));
@@ -851,8 +845,8 @@ ${answer}
     fs.chmodSync(file, 0o755);
     return file;
   }
-  const ANSWER_BY_KINDS = `const { prompts } = JSON.parse(input), { kinds, omit } = JSON.parse(fs.readFileSync(path.join(here, '${KINDS_FILE}'), 'utf8'));
-process.stdout.write(JSON.stringify({ verdicts: prompts.filter(p => !omit.includes(p.text)).map(p => ({ id: p.id, kind: kinds[p.text] ?? 'none' })) }));`;
+  const ANSWER_BY_KINDS = `const { prompts, messages } = JSON.parse(input), { kinds, omit } = JSON.parse(fs.readFileSync(path.join(here, '${KINDS_FILE}'), 'utf8'));
+process.stdout.write(JSON.stringify({ verdicts: (prompts ?? messages).filter(p => !omit.includes(p.text)).map(p => ({ id: p.id, kind: kinds[p.text] ?? (prompts ? 'none' : 'other') })) }));`;
   const failWith = stderr => `process.stderr.write(${JSON.stringify(stderr)}); process.exit(1);`;
   function workingJudge(dir, kinds = {}, { omit = [] } = {}) {
     fs.writeFileSync(path.join(dir, KINDS_FILE), JSON.stringify({ kinds, omit }));
@@ -866,8 +860,8 @@ process.stdout.write(JSON.stringify({ verdicts: prompts.filter(p => !omit.includ
 ${ANSWER_BY_KINDS}`);
   }
   const changedBytes = judge => { fs.appendFileSync(judge, '// a changed judge\n'); return judge; };
-  const judgeCalls = dir => {
-    try { return fs.readFileSync(path.join(dir, CALLS_FILE), 'utf8').trim().split('\n').map(line => JSON.parse(line).prompts); } catch { return []; }
+  const judgeCalls = (dir, input = 'prompts') => {
+    try { return fs.readFileSync(path.join(dir, CALLS_FILE), 'utf8').trim().split('\n').map(line => JSON.parse(line)[input]).filter(Boolean); } catch { return []; }
   };
   const forgetCalls = dir => fs.rmSync(path.join(dir, CALLS_FILE), { force: true });
   const judgedTexts = dir => judgeCalls(dir).flat().map(p => [p.step, p.text]);
@@ -1027,34 +1021,51 @@ ${ANSWER_BY_KINDS}`);
       });
   });
 
-  test('a failed judge leaves prompts unjudged, caches nothing, and a rerun judges them', async t => {
+  const FAILED_JUDGE_EVENTS = [...DEMO_BUILD.map(e => e.event === 'Stop' ? { ...e, last_message: GATE_MSG } : e), stopped('10:14', DEMO), said('10:15', DEMO, CLI)];
+
+  test('a failed judge leaves prompts and cycles unjudged, caches nothing, and a rerun judges them', async t => {
     const rows = [
       ['the judge exits non-zero', root => failingJudge(root), /judge broke/],
-      ['the judge answers an unknown kind', root => workingJudge(root, { [CLI]: 'nonsense' }), undefined],
-      ['the judge leaves a prompt out of its answer', root => workingJudge(root, {}, { omit: [CLI] }), undefined],
+      ['the judge answers an unknown kind', root => workingJudge(root, { [CLI]: 'nonsense', [GATE_MSG]: 'correction' }), undefined],
+      ['the judge leaves a prompt and a message out of its answer', root => workingJudge(root, {}, { omit: [CLI, GATE_MSG] }), undefined],
       ['the judge exits non-zero saying nothing', root => failingJudge(root, ''), /exit 1/],
       ['the judge answers no JSON', root => rawJudge(root, 'Sure! Here are the verdicts.'), /no verdicts/],
       ['the judge cannot be run', root => { const judge = workingJudge(root); fs.chmodSync(judge, 0o644); return judge; }, /EACCES/],
       ['there is no judge at that path', root => path.join(root, 'nowhere'), /no judge at .*nowhere/],
     ];
+    const failedCycle = cycle('PR 01', '10:15', '11:07', 52 * 60000, CLI, 'unjudged');
     for (const [what, badJudge, problem] of rows)
       await t.test(what, t => {
         const root = scratch(t);
-        const events = [...DEMO_BUILD, said('10:15', DEMO, CLI)];
-        const { data, stderr } = judgedReport(root, events, badJudge(root));
+        const { data, stderr } = judgedReport(root, FAILED_JUDGE_EVENTS, badJudge(root));
         assert.deepEqual([listed(data), unjudged(data)], [[], [['DESIGN', 1]]]);
+        assert.deepEqual(data.cycles, [failedCycle], 'an unjudged cycle carries only the fields the page reads');
         assert.ok(!fs.existsSync(cacheIn(root)) || fs.readFileSync(cacheIn(root), 'utf8') === '', 'nothing cached');
         const { text } = openPage(data);
         assert.match(text, /DESIGN \d+m [^']*? 1 unjudged RED /);
+        assert.match(text, /PR 01 → unjudged 52m /);
         if (problem) {
           assert.match(data.judgeProblem, problem);
-          assert.match(stderr, new RegExp(`^flow-report: .*${problem.source}.*\n$`), 'a one-line warning');
+          assert.match(stderr, new RegExp(`^flow-report: some prompts or cycles went unjudged: .*${problem.source}.*\n$`), 'a one-line warning');
           assert.doesNotMatch(data.judgeProblem, /and more/, "the judge's first stderr line only");
-          assert.match(text, problem);
+          assert.match(text, new RegExp(`Some prompts or cycles went unjudged: .*${problem.source}`));
         } else assert.deepEqual([data.judgeProblem, stderr], [undefined, ''], 'an answer missing a verdict is no judge problem');
         forgetCalls(root);
-        const rerun = judgedReport(root, events, workingJudge(root, { [CLI]: 'correction' }));
+        const rerun = judgedReport(root, FAILED_JUDGE_EVENTS, labellingJudge(root, { [CLI]: 'correction' }));
         assert.deepEqual([listed(rerun.data), unjudged(rerun.data), rerun.data.judgeProblem], [[['DESIGN', 'correction', CLI]], [], undefined]);
+        assert.deepEqual(rerun.data.cycles, [labelled('gate', failedCycle)]);
+      });
+  });
+
+  test('a judge that fails on both a prompt and a cycle names the problem once', async t => {
+    const rows = [
+      ['the judge exits non-zero', root => failingJudge(root), () => 'judge failed: judge broke'],
+      ['there is no judge at that path', root => path.join(root, 'nowhere'), root => `no judge at ${path.join(root, 'nowhere')}`],
+    ];
+    for (const [what, badJudge, problem] of rows)
+      await t.test(what, t => {
+        const root = scratch(t);
+        assert.equal(judgedReport(root, FAILED_JUDGE_EVENTS, badJudge(root)).data.judgeProblem, problem(root));
       });
   });
 
@@ -1121,6 +1132,65 @@ ${ANSWER_BY_KINDS}`);
     assert.deepEqual(listed(data), [['GREEN', 'retry', 'prompt 0']]);
     assert.match(data.judgeProblem, /judge broke.*verdicts\.jsonl/);
     assert.match(stderr, /^flow-report: .*judge broke.*verdicts\.jsonl.*\n$/);
+  });
+
+  test('a cycle is labelled by what its last message delivered, whatever the phase', async t => {
+    const rows = [
+      ['slice review: a slice presented with no squash in the log', [
+        said('10:02', DEMO_C, 'build PR 03'), skillCalled('10:03', DEMO_C),
+        committed('10:10', DEMO_C, 'acceptance tests for c'), committed('10:20', DEMO_C, 'design for c'), committed('10:45', DEMO_C, 'hand back c'),
+        stoppedSaying('10:49', DEMO_C, SLICE_MSG)],
+        [labelled('slice review', cycle('PR 03', '10:02', '10:49', 47 * 60000, 'build PR 03'))], /PR 03 → slice review 47m /],
+      ['gate: the design question after the design commit', [
+        committed('09:50', DEMO_C, 'acceptance tests for c'), committed('10:00', DEMO_C, 'design for c'),
+        said('10:10', DEMO_C, 'go on'), stoppedSaying('10:20', DEMO_C, GATE_MSG)],
+        [labelled('gate', cycle('PR 03', '10:10', '10:20', 10 * 60000, 'go on'))], /PR 03 → gate 10m /],
+      ['question: a side question after the plan file is named', [
+        invoked('08:00', 'slice-plan'), filesNamed('08:05', ['slices-demo.md'], 's'), stoppedSaying('08:12', 'main', QUESTION_MSG)],
+        [labelled('question', cycle('plan', '08:00', '08:12', 12 * 60000, '/slice-plan demo'))], /plan → question 12m /],
+      ['plan to agree: the plan presented before its file is named', [
+        invoked('08:00', 'slice-plan'), stoppedSaying('08:12', 'main', PLAN_MSG),
+        said('08:30', 'main', 'agreed'), filesNamed('08:31', ['slices-demo.md'], 's'), stoppedSaying('08:35', 'main', DONE_MSG)],
+        [labelled('plan to agree', cycle('plan', '08:00', '08:12', 12 * 60000, '/slice-plan demo')),
+          labelled('other', cycle('plan', '08:30', '08:35', 5 * 60000, 'agreed'))], /plan → plan to agree 12m .*plan → other 5m /],
+      ['other: a status report after publish', [
+        said('10:00', DEMO, 'build PR 01'), skillCalled('10:01', DEMO),
+        ...builtThroughSquash(DEMO, [['10:10', 'acceptance tests for x'], ['10:20', 'design for x'], ['11:00', 'hand back x'], ['11:06']]), stoppedSaying('11:07', DEMO, SLICE_MSG),
+        said('11:20', DEMO, 'publish'), published('11:22', DEMO), stoppedSaying('11:23', DEMO, DONE_MSG)],
+        [labelled('slice review', cycle('PR 01', '10:00', '11:07', 67 * 60000, 'build PR 01')),
+          labelled('other', cycle('PR 01', '11:20', '11:23', 3 * 60000, 'publish'))], /PR 01 → slice review 1h07m .*PR 01 → other 3m /],
+    ];
+    for (const [what, events, cycles, shown] of rows)
+      await t.test(what, t => {
+        const root = scratch(t);
+        const { data } = judgedReport(root, events, labellingJudge(root));
+        assert.deepEqual(data.cycles, cycles);
+        assert.match(openPage(data).text, shown);
+      });
+  });
+
+  test("the judge sees only the cycle-ending Stop's last message", t => {
+    const root = scratch(t), LONG_MESSAGE = `Which column goes last? ${'x'.repeat(976)}`, judge = labellingJudge(root, { [LONG_MESSAGE]: 'question' });
+    const events = [said('10:00', DEMO, 'run it in the background'), stoppedSaying('10:05', DEMO, 'Running it in the background.'),
+      said('10:20', DEMO, NOTIFIED), stoppedSaying('10:30', DEMO, LONG_MESSAGE)];
+    const first = judgedReport(root, events, judge);
+    assert.deepEqual(judgeCalls(root, 'messages').flat().map(({ id, ...shown }) => shown), [{ text: LONG_MESSAGE }]);
+    assert.deepEqual(first.data.cycles, [labelled('question', cycle('PR 01', '10:00', '10:30', 30 * 60000, 'run it in the background'))]);
+    forgetCalls(root);
+    const rerun = judgedReport(root, events, judge);
+    assert.deepEqual(judgeCalls(root, 'messages'), [], 'a rerun asks the judge no cycle again');
+    assert.deepEqual(rerun.data.cycles, first.data.cycles);
+  });
+
+  test('a Stop with no last message gives a cycle with no label, and the judge is not asked', async t => {
+    for (const [what, stop] of [['a Stop logged before the hook recorded it', stopped('10:05', DEMO)], ['an empty last message', stoppedSaying('10:05', DEMO, '')]])
+      await t.test(what, t => {
+        const root = scratch(t);
+        const { data } = judgedReport(root, [said('10:00', DEMO, 'build PR 01'), stop], labellingJudge(root));
+        assert.deepEqual(judgeCalls(root, 'messages'), []);
+        assert.deepEqual(data.cycles, [cycle('PR 01', '10:00', '10:05', 5 * 60000, 'build PR 01')]);
+        assert.match(openPage(data).text, /PR 01 → no message logged 5m /);
+      });
   });
 
   test("a feature's PRs are its own branches, NN-slug under the feature's name, in NN order", t => {
@@ -1199,7 +1269,7 @@ ${ANSWER_BY_KINDS}`);
       nextTurn();
       events.push(slashed(iso(), 'slice-plan', slug, talk), filesNamed(iso(), [`slices-${slug}.md`], talk), stopped(wait(plan), 'main', talk));
     }
-    prs.forEach(({ asked, navigator, phases, prompts = {}, squash, reviews = [], publish = 'none', afterPublish = [] }, i) => {
+    prs.forEach(({ asked, delivered, navigator, phases, prompts = {}, squash, reviews = [], publish = 'none', afterPublish = [] }, i) => {
       const nn = String(i + 1).padStart(2, '0'), branch = `${slug}/${nn}-p${nn}`, sha = () => `${branch}#${made++}`;
       const commitsAt = (count, subject) => Array.from({ length: count }, () => ({ ...plainCommit(iso(), branch, subject), commits: [{ sha: sha(), subject }] }));
       const endTurn = () => stopped(iso(), branch), prEvents = [];
@@ -1215,7 +1285,7 @@ ${ANSWER_BY_KINDS}`);
         wait(squash);
         prEvents.push({ ...squashed(iso(), branch, 'main'), commits: [{ sha: sha(), subject: 'X works.', reset: 'main' }] });
       }
-      prEvents.push(endTurn());
+      prEvents.push(delivered ? stoppedSaying(iso(), branch, delivered) : endTurn());
       reviews.forEach(({ minutes, commits = 1 }, k) => {
         nextTurn();
         prEvents.push(said(iso(), branch, `fix ${nn}.${k}`));
@@ -1325,13 +1395,35 @@ ${ANSWER_BY_KINDS}`);
       assert.match(page.text, /MAKE ROOM: median 6m \(3 features\) median 4 commits, max 11/);
     });
 
+    const askedFor = (accept, delivered) => ({ asked: true, delivered, phases: [{ phase: 'ACCEPT', minutes: accept }], squash: 5 });
+
     test('cycle times show across features, grouped by what was delivered, in hours once they pass an hour', t => {
-      const asked = accept => ({ asked: true, phases: [{ phase: 'ACCEPT', minutes: accept }], squash: 5 });
+      const root = scratch(t), asked = accept => askedFor(accept, SLICE_MSG);
       const { data, page } = across(t, [
-        ...featureEvents('a', { prs: [asked(25)] }), ...featureEvents('b', { prs: [asked(36)] }), ...featureEvents('c', { prs: [asked(125)] })]);
+        ...featureEvents('a', { prs: [asked(25)] }), ...featureEvents('b', { prs: [asked(36)] }), ...featureEvents('c', { prs: [asked(125)] })],
+      { root, judge: labellingJudge(root) });
       const review = rowOf(data, 'cycles', 'slice review');
       assert.deepEqual([review.featureCount, review.ms], [3, figure(41 * MIN, 130 * MIN)]);
       assert.match(page.text, /request → slice review: median 41m, max 2h10m/);
+    });
+
+    test('across features, cycle rows group by the judged label', t => {
+      const root = scratch(t);
+      const { data, page } = across(t, [...featureEvents('a', { prs: [askedFor(25, GATE_MSG)] }), ...featureEvents('b', { prs: [askedFor(36, SLICE_MSG)] })],
+        { root, judge: labellingJudge(root) });
+      assert.deepEqual(['gate', 'slice review'].map(name => [rowOf(data, 'cycles', name).featureCount, rowOf(data, 'cycles', name).ms]), [[1, figure(30 * MIN)], [1, figure(41 * MIN)]]);
+      assert.match(page.text, /request → gate: median 30m \(1 of 2 features\) .*request → slice review: median 41m \(1 of 2 features\)/);
+    });
+
+    test('across features, a cycle the judge left unlabelled groups as unjudged, and one with no message logged groups as that, neither with a tally', t => {
+      const root = scratch(t);
+      const { data, page } = across(t, [...featureEvents('a', { prs: [askedFor(25)] }), ...featureEvents('b', { prs: [askedFor(36, GATE_MSG)] })],
+        { root, judge: labellingJudge(root, {}, { omit: [GATE_MSG] }) });
+      const [noMessage, unjudged] = ['no message logged', 'unjudged'].map(name => rowOf(data, 'cycles', name));
+      assert.deepEqual([noMessage.ms, noMessage.featureCount, noMessage.unjudged], [figure(10 * MIN, 30 * MIN), 2, undefined], "a's PR cycle, and both plan steps' cycles, logged no message");
+      assert.deepEqual([unjudged.ms, unjudged.featureCount, unjudged.unjudged], [figure(41 * MIN), 1, undefined], 'the row\'s name already says unjudged');
+      assert.match(page.text, /request → no message logged: median 10m, max 30m \(2 features\) .*request → unjudged: median 41m \(1 of 2 features\)/);
+      assert.doesNotMatch(page.text, /request → unjudged:[^\n]*\d+ unjudged/, 'no doubled tally');
     });
 
     test('a step some features never went through counts only the features that did, with no zeros', t => {

@@ -11,13 +11,13 @@ const FEATURE_STEPS = ['spec', 'plan'];
 const PLAN_PREFIX = 'slices-', PLAN_SUFFIX = '.md';
 const STEP_OPENED_BY = { 'feature-spec': 'spec', 'slice-plan': 'plan' };
 const FEATURE_STEP_SKILL = Object.fromEntries(Object.entries(STEP_OPENED_BY).map(([skill, step]) => [step, skill]));
-const FEATURE_STEP_DELIVERY = { spec: () => 'question', plan: planDelivery };
 const STEP_CLOSING_SKILLS = new Set([...Object.keys(STEP_OPENED_BY), 'slice-loop']);
 const SLASH_COMMAND = /^\/([\w:-]+)(?:\s|$)/;
 const HARNESS_TAGS = ['task-notification', 'agent-message', 'command-name', 'command-message', 'command-args', 'local-command-stdout',
   'local-command-caveat', 'bash-input', 'bash-stdout', 'bash-stderr', 'system-reminder'];
 const PEER_LEAD_IN = /^Another Claude session sent a message:\s*/;
-const VERDICT_KINDS = new Set(['correction', 'retry', 'rework', 'none']);
+const INTERVENTIONS = { input: 'prompts', answers: new Set(['correction', 'retry', 'rework', 'none']) };
+const DELIVERIES = { input: 'messages', answers: new Set(['question', 'gate', 'slice review', 'plan to agree', 'other']) };
 const JUDGE_BATCH = 25;
 
 const PHASE_END_SUBJECTS = [
@@ -53,17 +53,16 @@ function reportInputs(log, common) {
 
 function featureReport({ facts, judging, generated }, feature, dir) {
   const found = featureFacts(feature, facts) ?? fail(`no events for ${feature} in the log`);
-  const { verdicts, judgeProblem } = verdictsFor([found], facts.prompts, judging);
-  writePage(dir, pageData(found, verdicts, judgeProblem, generated));
+  writePage(dir, pageData(found, judgementsFor([found], facts.prompts, judging), generated));
   return dir;
 }
 
 function acrossReport({ facts, judging, generated }, dir) {
   const found = featuresIn(facts);
   if (!found.length) fail('no features in the log');
-  const { verdicts, judgeProblem } = verdictsFor(found, facts.prompts, judging);
-  for (const featureFound of found) writePage(path.join(dir, featureFound.feature), pageData(featureFound, verdicts, judgeProblem, generated));
-  writePage(dir, acrossData(found, verdicts, judgeProblem, generated));
+  const judged = judgementsFor(found, facts.prompts, judging);
+  for (const featureFound of found) writePage(path.join(dir, featureFound.feature), pageData(featureFound, judged, generated));
+  writePage(dir, acrossData(found, judged, generated));
   return dir;
 }
 
@@ -100,35 +99,38 @@ function leadTimeOf(planRuns, prs) {
   return { ms: lengthOf(work), ...excludes };
 }
 
-function verdictsFor(featuresFound, prompts, judging) {
-  const { verdicts, judgeFailed, notSaved } = verdictsOf(featuresFound.flatMap(stepSpansOf), prompts, judging);
-  const judgeProblem = [judgeFailed, notSaved].filter(Boolean).join('; ') || undefined;
-  if (judgeProblem) console.error(`flow-report: some prompts went unjudged: ${judgeProblem}`);
-  return { verdicts, judgeProblem };
+function judgementsFor(featuresFound, prompts, judging) {
+  const interventions = interventionsOf(featuresFound.flatMap(stepSpansOf), prompts, judging);
+  const deliveries = deliveriesOf(featuresFound.flatMap(featureFound => featureFound.cycles), judging);
+  const problems = [interventions, deliveries].flatMap(({ judgeFailed, notSaved }) => [judgeFailed, notSaved]).filter(Boolean);
+  const judgeProblem = [...new Set(problems)].join('; ') || undefined;
+  if (judgeProblem) console.error(`flow-report: some prompts or cycles went unjudged: ${judgeProblem}`);
+  return { interventions: interventions.interventions, deliveries: deliveries.deliveries, judgeProblem };
 }
 
-function pageData({ feature, featureSteps, prs, cycles, leadTime }, verdicts, judgeProblem, generated) {
-  const withVerdicts = step => {
+function pageData({ feature, featureSteps, prs, cycles, leadTime }, { interventions, deliveries, judgeProblem }, generated) {
+  const withInterventions = step => {
     const { status, working, opener, ...shown } = step;
-    return { ...shown, ...isIncomplete(step) && { incomplete: true }, ...verdicts.get(step) };
+    return { ...shown, ...isIncomplete(step) && { incomplete: true }, ...interventions.get(step) };
   };
-  const withRoundVerdicts = step => ({ ...withVerdicts(step), ...step.rounds && { rounds: step.rounds.map(withVerdicts) } });
+  const withRoundInterventions = step => ({ ...withInterventions(step), ...step.rounds && { rounds: step.rounds.map(withInterventions) } });
   return {
-    v: 1, feature, generated, leadTime, featureSteps: featureSteps.map(withVerdicts), cycles,
-    prs: prs.map(({ squashAt, ...pr }) => ({ ...pr, phases: pr.phases.map(withVerdicts), steps: pr.steps.map(withRoundVerdicts) })),
+    v: 1, feature, generated, leadTime, featureSteps: featureSteps.map(withInterventions),
+    cycles: cycles.map(cycle => judgedCycle(cycle, deliveries)),
+    prs: prs.map(pr => ({ ...pr, phases: pr.phases.map(withInterventions), steps: pr.steps.map(withRoundInterventions) })),
     ...judgeProblem && { judgeProblem },
   };
 }
 
-function acrossData(featuresFound, verdicts, judgeProblem, generated) {
-  const samples = featuresFound.flatMap(featureFound => samplesOf(featureFound, verdicts));
+function acrossData(featuresFound, judged, generated) {
+  const samples = featuresFound.flatMap(featureFound => samplesOf(featureFound, judged));
   const rowsOf = kind => [...groupBy(samples.filter(s => s.kind === kind), s => s.name)].map(([name, group]) => ({ name, ...figuresOf(group) }));
   const rank = phase => PHASE_END_SUBJECTS.findIndex(([name]) => name === phase);
   return {
     v: 1, generated, features: featuresFound.map(({ feature }) => feature), leadTime: leadTimeAcross(featuresFound),
     featureSteps: rowsOf('feature step'), phases: rowsOf('phase').sort((p, q) => rank(p.name) - rank(q.name)),
     steps: rowsOf('step'), cycles: rowsOf('cycle'),
-    ...judgeProblem && { judgeProblem },
+    ...judged.judgeProblem && { judgeProblem: judged.judgeProblem },
   };
 }
 
@@ -144,18 +146,18 @@ function leadTimeAcross(featuresFound) {
   };
 }
 
-function samplesOf({ feature, featureSteps, prs, cycles }, verdicts) {
+function samplesOf({ feature, featureSteps, prs, cycles }, { interventions, deliveries }) {
   const ended = step => step.status !== 'running';
-  const tally = (targets, countIn) => targets.reduce((total, target) => total + countIn(verdicts.get(target) ?? {}), 0);
-  const sample = (kind, name, step, verdictTargets = [step]) => isIncomplete(step) ? { kind, name, feature, incomplete: true }
+  const tally = (targets, countIn) => targets.reduce((total, target) => total + countIn(interventions.get(target) ?? {}), 0);
+  const sample = (kind, name, step, judgedTargets = [step]) => isIncomplete(step) ? { kind, name, feature, incomplete: true }
     : { kind, name, feature, ms: step.ms, commits: step.commits, rounds: step.rounds?.length,
-      interventions: tally(verdictTargets, v => v.interventions?.length ?? 0), unjudged: tally(verdictTargets, v => v.unjudged ?? 0) };
+      interventions: tally(judgedTargets, j => j.interventions?.length ?? 0), unjudged: tally(judgedTargets, j => j.unjudged ?? 0) };
   return [
     ...featureSteps.filter(ended).map(step => sample('feature step', step.step, step)),
     ...prs.flatMap(pr => [
       ...pr.phases.filter(ended).map(phase => sample('phase', phase.phase, phase)),
       ...pr.steps.filter(ended).map(step => sample('step', step.step, step, step.rounds ?? [step]))]),
-    ...cycles.map(cycle => sample('cycle', cycle.delivered, cycle, [])),
+    ...cycles.map(cycle => judgedCycle(cycle, deliveries)).map(shown => sample('cycle', shown.delivered, shown, [])),
   ];
 }
 
@@ -247,7 +249,7 @@ function timesOf(branch, prEvents, events, sessions, gaps) {
   if (isByHand(pr)) return { byHand: true, phases: [], steps: [] };
   const spansOf = item => item.rounds?.map(round => [new Set([round.session]), round]) ?? [[sessions, item]];
   const settled = item => spansOf(item).some(([inSessions, span]) => gaps.some(gap => crosses(gap, inSessions, span))) ? untimed(item) : item;
-  return { phases: phases.map(settled), steps: loopStepsOf(pr, phases).map(settled), squashAt: squash && Date.parse(squash.t) };
+  return { phases: phases.map(settled), steps: loopStepsOf(pr, phases).map(settled) };
 }
 
 function groupBy(items, keyOf) {
@@ -548,7 +550,7 @@ function featureOfPlanFile(file) {
 function featureRunsOf(feature, runs, gaps) {
   const plan = planFileOf(feature);
   const commandsNamingPlanIn = run => run.commands.filter(({ files }) => files.includes(plan));
-  const plans = runs.filter(r => r.step === 'plan' && commandsNamingPlanIn(r).length).map(r => ({ ...r, planNamedAt: commandsNamingPlanIn(r)[0].at }));
+  const plans = runs.filter(r => r.step === 'plan' && commandsNamingPlanIn(r).length);
   const specsNamedBesideThePlanInOneCommand = plans.flatMap(commandsNamingPlanIn).flatMap(({ files }) => files).filter(file => file.startsWith('spec-'));
   const specNames = new Set([`spec-${feature}.md`, ...specsNamedBesideThePlanInOneCommand]);
   const specs = runs.filter(r => r.step === 'spec' && r.commands.some(({ files }) => files.some(file => specNames.has(file))));
@@ -567,7 +569,7 @@ function sessionRunsOf(sessionEvents) {
   return runBoundsOf(sessionEvents).map(({ step, from, until }) => {
     const beforeClose = to => until === undefined || to < until;
     const end = turns.map(turn => turn.to).filter(to => to > from && beforeClose(to)).at(-1) ?? until ?? lastEvent;
-    const commands = sessionEvents.filter(e => e.files && Date.parse(e.t) >= from && Date.parse(e.t) <= end).map(e => ({ at: Date.parse(e.t), files: e.files }));
+    const commands = sessionEvents.filter(e => e.files && Date.parse(e.t) >= from && Date.parse(e.t) <= end).map(e => ({ files: e.files }));
     return { step, session: sessionEvents[0].session, commands, ...spanOf(from, end, waits) };
   });
 }
@@ -635,25 +637,16 @@ function featureCyclesOf(cycles, prs, runsByStep) {
   const runs = FEATURE_STEPS.flatMap(step => runsByStep[step]);
   return cycles.flatMap(cycle => {
     const pr = prOn(cycle.stop.branch) ?? prOn(cycle.opener.branch);
-    if (pr) return pr.byHand ? [] : [pageCycle(cycle, `PR ${pr.nn}`, prDelivery(cycle, pr))];
+    if (pr) return pr.byHand ? [] : [{ where: `PR ${pr.nn}`, cycle }];
     const run = runs.find(r => r.session === cycle.session && Date.parse(r.start) <= cycle.to && cycle.to <= Date.parse(r.end));
-    return run ? [pageCycle(cycle, run.step, FEATURE_STEP_DELIVERY[run.step](cycle, run))] : [];
+    return run ? [{ where: run.step, cycle }] : [];
   });
 }
 
-function pageCycle({ from, to, opener }, where, delivered) {
-  return { where, delivered, start: new Date(from).toISOString(), end: new Date(to).toISOString(), ms: to - from, startedBy: opener.prompt };
-}
-
-function prDelivery({ to }, { phases, steps, squashAt }) {
-  const publishedAt = steps.find(s => s.step === 'publish')?.end;
-  const beforePublish = publishedAt === undefined || to < Date.parse(publishedAt);
-  if (squashAt !== undefined && to >= squashAt && beforePublish) return 'slice review';
-  return phases.filter(p => Date.parse(p.end) <= to).at(-1)?.phase === 'ACCEPT' ? 'gate' : 'question';
-}
-
-function planDelivery({ to }, { planNamedAt }) {
-  return to >= planNamedAt ? 'plan to agree' : 'question';
+function judgedCycle(featureCycle, deliveries) {
+  const { where, cycle: { from, to, opener } } = featureCycle;
+  return { where, start: new Date(from).toISOString(), end: new Date(to).toISOString(), ms: to - from, startedBy: opener.prompt,
+    ...deliveries.get(featureCycle) };
 }
 
 function isTypedPrompt(e) {
@@ -666,21 +659,31 @@ function isRequest({ event, agent_id, prompt }) {
   return text !== '' && !HARNESS_TAGS.some(tag => unled.startsWith(`<${tag}`));
 }
 
-function verdictsOf(spans, candidates, judging) {
+function interventionsOf(spans, candidates, judging) {
   const previousOf = previousInSession(candidates);
   const placed = placePrompts(spans, candidates).map(({ prompt, span }, i) =>
     ({ prompt, target: span.target, item: { id: String(i), step: span.label, text: prompt.prompt, previous: previousOf.get(prompt) } }));
-  const { kinds, judgeFailed, notSaved } = judgeAll(placed.map(({ item }) => item), judging);
-  const verdicts = new Map();
+  const { kinds, judgeFailed, notSaved } = judgeAll(placed.map(({ item }) => item), INTERVENTIONS, judging);
+  const interventions = new Map();
   for (const { prompt, target, item } of placed) {
     const kind = kinds.get(item.id);
     if (kind === 'none') continue;
-    if (!verdicts.has(target)) verdicts.set(target, {});
-    const verdict = verdicts.get(target);
-    if (kind === undefined) verdict.unjudged = (verdict.unjudged ?? 0) + 1;
-    else (verdict.interventions ??= []).push({ kind, text: prompt.prompt, t: prompt.t });
+    if (!interventions.has(target)) interventions.set(target, {});
+    const judged = interventions.get(target);
+    if (kind === undefined) judged.unjudged = (judged.unjudged ?? 0) + 1;
+    else (judged.interventions ??= []).push({ kind, text: prompt.prompt, t: prompt.t });
   }
-  return { verdicts, judgeFailed, notSaved };
+  return { interventions, judgeFailed, notSaved };
+}
+
+function deliveriesOf(cycles, judging) {
+  const items = cycles.map(({ cycle }, i) => ({ id: String(i), text: cycle.stop.last_message }))
+    .filter(({ text }) => typeof text === 'string' && text !== '');
+  const { kinds, judgeFailed, notSaved } = judgeAll(items, DELIVERIES, judging);
+  const sent = new Set(items.map(({ id }) => id));
+  const deliveryOf = id => kinds.has(id) ? { delivered: kinds.get(id) }
+    : sent.has(id) ? { delivered: 'unjudged' } : { delivered: 'no message logged' };
+  return { deliveries: new Map(cycles.map((cycle, i) => [cycle, deliveryOf(String(i))])), judgeFailed, notSaved };
 }
 
 function previousInSession(prompts) {
@@ -704,7 +707,7 @@ function placePrompts(spans, candidates) {
   });
 }
 
-function judgeAll(items, { judge, cacheFile }) {
+function judgeAll(items, task, { judge, cacheFile }) {
   const kinds = new Map();
   if (!items.length) return { kinds };
   let judgeBytes;
@@ -713,15 +716,15 @@ function judgeAll(items, { judge, cacheFile }) {
   const cached = readVerdicts(cacheFile), unknown = [];
   for (const item of items) {
     const kind = cached.get(keyOf(item));
-    if (kind) kinds.set(item.id, kind);
+    if (task.answers.has(kind)) kinds.set(item.id, kind);
     else unknown.push(item);
   }
   const learned = [];
   let judgeFailed;
   for (let i = 0; i < unknown.length && !judgeFailed; i += JUDGE_BATCH) {
-    const batch = unknown.slice(i, i + JUDGE_BATCH), answer = judgeBatch(batch, judge);
+    const batch = unknown.slice(i, i + JUDGE_BATCH), answer = judgeBatch(batch, task.input, judge);
     judgeFailed = answer.problem;
-    const kindOf = new Map((answer.verdicts ?? []).filter(v => VERDICT_KINDS.has(v?.kind)).map(v => [v.id, v.kind]));
+    const kindOf = new Map((answer.verdicts ?? []).filter(v => task.answers.has(v?.kind)).map(v => [v.id, v.kind]));
     for (const item of batch.filter(item => kindOf.has(item.id))) {
       kinds.set(item.id, kindOf.get(item.id));
       learned.push({ key: keyOf(item), kind: kindOf.get(item.id) });
@@ -737,14 +740,14 @@ function readVerdicts(cacheFile) {
   for (const line of text.split('\n').filter(Boolean)) {
     try {
       const { key, kind } = JSON.parse(line);
-      if (VERDICT_KINDS.has(kind)) verdicts.set(key, kind);
+      verdicts.set(key, kind);
     } catch {}
   }
   return verdicts;
 }
 
-function judgeBatch(items, judgePath) {
-  const r = spawnSync(judgePath, [], { input: JSON.stringify({ prompts: items }), encoding: 'utf8', timeout: 300000 });
+function judgeBatch(items, input, judgePath) {
+  const r = spawnSync(judgePath, [], { input: JSON.stringify({ [input]: items }), encoding: 'utf8', timeout: 300000 });
   if (r.error) return { problem: `judge failed: ${r.error.message}` };
   if (r.status !== 0) return { problem: `judge failed: ${r.stderr.split('\n').find(Boolean) ?? `exit ${r.status}`}` };
   try {
