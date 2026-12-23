@@ -133,14 +133,14 @@ describe('the report', () => {
     const data = readData(out);
     for (const pr of data.prs)
       for (const p of pr.phases) {
-        assert.equal(p.ms + p.waitedMs, Date.parse(p.end) - Date.parse(p.start), `${pr.nn} ${p.phase}: running time plus waits is its elapsed time`);
-        assert.ok(p.waitedMs >= 0, `${pr.nn} ${p.phase} waited ${p.waitedMs}`);
+        assert.equal(p.ms + p.idleMs, Date.parse(p.end) - Date.parse(p.start), `${pr.nn} ${p.phase}: running time plus waits is its elapsed time`);
+        assert.ok(p.idleMs >= 0, `${pr.nn} ${p.phase} idle ${p.idleMs}`);
       }
-    const waited = data.prs.flatMap(pr => pr.phases.filter(p => p.waitedMs > 0).map(p => `${pr.nn} ${p.phase}`));
-    assert.deepEqual(waited, ['01 ACCEPT', '01 DESIGN', '02 DESIGN', '03 DESIGN']);
+    const idle = data.prs.flatMap(pr => pr.phases.filter(p => p.idleMs > 0).map(p => `${pr.nn} ${p.phase}`));
+    assert.deepEqual(idle, ['01 ACCEPT', '01 DESIGN', '02 DESIGN', '03 DESIGN']);
     const design = data.prs[0].phases.find(p => p.phase === 'DESIGN');
     const gateWait = Date.parse('2026-12-14T17:06:51.904Z') - Date.parse('2026-12-14T17:05:51.575Z');
-    assert.equal(design.waitedMs, gateWait, 'PR 01 DESIGN waited only for your answer at the design gate');
+    assert.equal(design.idleMs, gateWait, 'PR 01 DESIGN waited only for your answer at the design gate');
   });
 
   test('--out writes the page and its data there, prints its file:// URL, and opens nothing', t => {
@@ -158,6 +158,7 @@ describe('the report', () => {
   const reportFor = (t, events, feature = 'feat') => reportIn(scratch(t), events, feature).data;
   const phasesIn = data => data.prs.map(pr => ({ pr: `${pr.nn} ${pr.slug}`, phases: pr.phases.map(p => [p.phase, minutes(p)]) }));
   const phasesFor = (t, events, feature) => phasesIn(reportFor(t, events, feature));
+  const phaseCountsOf = pr => pr.phases.map(p => [p.phase, minutes(p), p.commits]);
 
   const OVERNIGHT = [prompted('17:30', FEAT_A), stopped('18:00', FEAT_A), prompted(nextDay('09:00'), FEAT_A),
     committed(nextDay('09:05'), FEAT_A, 'design for a'), committed(nextDay('09:30'), FEAT_A, 'tidy for a')];
@@ -165,7 +166,7 @@ describe('the report', () => {
   test('a phase left overnight shows its running time, and the time not running beside it', t => {
     const data = reportFor(t, OVERNIGHT);
     const design = data.prs[0].phases.find(p => p.phase === 'DESIGN'), tidy = data.prs[0].phases.find(p => p.phase === 'TIDY');
-    assert.deepEqual([design.ms, design.waitedMs, tidy.ms, tidy.waitedMs], [35 * 60000, 900 * 60000, 25 * 60000, 0]);
+    assert.deepEqual([design.ms, design.idleMs, tidy.ms, tidy.idleMs], [35 * 60000, 900 * 60000, 25 * 60000, 0]);
     assert.match(openPage(data).text, /DESIGN 35m .* · 15h00m not running TIDY 25m /);
   });
 
@@ -247,47 +248,56 @@ describe('the report', () => {
       await t.test(what, t => {
         const data = reportFor(t, events);
         assert.deepEqual(phasesIn(data), [{ pr: '01 a', phases }]);
-        if (notRunning !== undefined) assert.equal(data.prs[0].phases[0].waitedMs, notRunning * 60000);
+        if (notRunning !== undefined) assert.equal(data.prs[0].phases[0].idleMs, notRunning * 60000);
       });
   });
 
-  test('phases come from the commits the hook recorded, each timed from the end of the phase before it', async t => {
+  test('phases come from the commits the hook recorded, each timed from the end of the phase before it and counting the commits made in it', async t => {
     const sessionTurnBegunOnMain = prompted('09:50', 'main');
     const rows = [
       ['each phase ends at its last commit; the first starts at the branch\'s first event, whoever sent it', [
         sessionTurnBegunOnMain, { ...prompted('09:55', FEAT_A), agent_id: 'sub', agent_type: 'general-purpose' }, committed('10:05', FEAT_A, 'acceptance tests for a'), committed('10:20', FEAT_A, 'design for a'),
         committed('10:30', FEAT_A, 'red for a'), committed('10:40', FEAT_A, 'green 3 for a'), committed('10:50', FEAT_A, 'green complete for a'), committed('11:00', FEAT_A, 'tidy for a'),
         committed('11:10', FEAT_A, 'start review of a'), committed('11:25', FEAT_A, 'review done for a'), committed('11:30', FEAT_A, 'ship a')],
-        [['ACCEPT', 10], ['DESIGN', 15], ['RED', 10], ['GREEN', 20], ['TIDY', 10], ['REVIEW', 25], ['HAND BACK', 5]]],
+        [['ACCEPT', 10, 1], ['DESIGN', 15, 1], ['RED', 10, 1], ['GREEN', 20, 2], ['TIDY', 10, 1], ['REVIEW', 25, 2], ['HAND BACK', 5, 1]]],
       ['a sha recorded again later counts only where it was first recorded', [
         prompted('10:00', FEAT_A), committed('10:05', FEAT_A, 'acceptance tests for a', 'x1'), committed('10:20', FEAT_A, 'design for a', 'x2'),
         committed('10:45', FEAT_A, 'design for a', 'x2'), committed('10:50', FEAT_A, 'red for a', 'x3')],
-        [['ACCEPT', 5], ['DESIGN', 15], ['RED', 30]]],
+        [['ACCEPT', 5, 1], ['DESIGN', 15, 1], ['RED', 30, 1]]],
       ['a commit first recorded on another branch, such as the one the PR was cut from, is not the PR\'s', [
         committed('09:50', 'main', 'pin x before y', 'm1'), prompted('10:00', FEAT_A), committed('10:01', FEAT_A, 'pin x before y', 'm1'),
         committed('10:05', FEAT_A, 'acceptance tests for a'), committed('10:20', FEAT_A, 'design for a')],
-        [['ACCEPT', 5], ['DESIGN', 15]]],
+        [['ACCEPT', 5, 1], ['DESIGN', 15, 1]]],
       ['each commit one command made counts', [
         prompted('10:00', FEAT_A), committed('10:05', FEAT_A, 'acceptance tests for a'),
         { ...committed('10:20', FEAT_A, 'x'), commits: [{ sha: 'd1', subject: 'slice-tdd: design for a' }, { sha: 'r1', subject: 'slice-tdd: red for a' }, { sha: 'u1', subject: 'slice-tdd: update x for a' }] },
         committed('10:30', FEAT_A, 'green complete for a')],
-        [['ACCEPT', 5], ['DESIGN', 15], ['RED', 0], ['GREEN', 10]]],
+        [['ACCEPT', 5, 1], ['DESIGN', 15, 1], ['RED', 0, 1], ['GREEN', 10, 2]]],
       ['lines appended out of time order count in time order', [
         committed('10:20', FEAT_A, 'design for a'), prompted('10:00', FEAT_A), committed('10:05', FEAT_A, 'acceptance tests for a')],
-        [['ACCEPT', 5], ['DESIGN', 15]]],
+        [['ACCEPT', 5, 1], ['DESIGN', 15, 1]]],
       ['a commit for a phase already passed changes no phase\'s time', [
         prompted('10:00', FEAT_A), committed('10:05', FEAT_A, 'acceptance tests for a'), committed('10:20', FEAT_A, 'design for a'), committed('10:30', FEAT_A, 'red for a'),
         committed('10:40', FEAT_A, 'amend — the test was wrong'), committed('10:50', FEAT_A, 'tidy for a'), committed('10:55', FEAT_A, 'red for a'),
         committed('11:00', FEAT_A, 'review fix — a name'), committed('11:10', FEAT_A, 'make room for a'), committed('11:20', FEAT_A, 'hand back a')],
-        [['ACCEPT', 5], ['DESIGN', 15], ['RED', 10], ['GREEN', 10], ['TIDY', 10], ['REVIEW', 10], ['HAND BACK', 20]]],
+        [['ACCEPT', 5, 1], ['DESIGN', 15, 1], ['RED', 10, 1], ['GREEN', 10, 1], ['TIDY', 10, 1], ['REVIEW', 10, 2], ['HAND BACK', 20, 2]]],
       ['commits that set no phase, and commits that are not slice-tdd\'s, change no phase\'s time', [
         prompted('10:00', FEAT_A), committed('10:05', FEAT_A, 'acceptance tests for a'), committed('10:10', FEAT_A, 'R7 laid for a'), committed('10:20', FEAT_A, 'design for a'),
         committed('10:25', FEAT_A, 'update the old test for a'), committed('10:30', FEAT_A, 'pin x'), committed('10:35', FEAT_A, 'blocked — too big'),
         plainCommit('10:40', FEAT_A, 'Add a thing'), committed('10:50', FEAT_A, 'implement a')],
-        [['ACCEPT', 5], ['DESIGN', 15], ['IMPLEMENT', 30]]],
+        [['ACCEPT', 5, 1], ['DESIGN', 15, 2], ['IMPLEMENT', 30, 5]]],
+      ['commits before the first phase-ending commit count in the first phase', [
+        prompted('10:00', FEAT_A), plainCommit('10:01', FEAT_A, 'Add a thing'), committed('10:02', FEAT_A, 'R7 laid for a'), committed('10:05', FEAT_A, 'acceptance tests for a')],
+        [['ACCEPT', 5, 3]]],
+      ['a commit after the last phase ends is counted in no phase', [
+        prompted('10:00', FEAT_A), committed('10:05', FEAT_A, 'acceptance tests for a'), committed('10:20', FEAT_A, 'design for a'), plainCommit('10:30', FEAT_A, 'fix typo')],
+        [['ACCEPT', 5, 1], ['DESIGN', 15, 1]]],
+      ['ship and hand back both count in HAND BACK', [
+        prompted('10:00', FEAT_A), committed('10:05', FEAT_A, 'review done for a'), committed('10:10', FEAT_A, 'ship a'), committed('10:15', FEAT_A, 'hand back a')],
+        [['REVIEW', 5, 1], ['HAND BACK', 10, 2]]],
     ];
     for (const [what, events, phases] of rows)
-      await t.test(what, t => assert.deepEqual(phasesFor(t, events), [{ pr: '01 a', phases }]));
+      await t.test(what, t => assert.deepEqual(reportFor(t, events).prs.map(phaseCountsOf), [phases]));
   });
 
   const DEMO = 'demo/01-x';
@@ -296,42 +306,17 @@ describe('the report', () => {
 
   test('a phase shows how many commits it was made of', t => {
     const data = reportFor(t, DEMO_TIDY, 'demo');
-    const phases = data.prs[0].phases;
-    assert.deepEqual(phases.map(p => [p.phase, minutes(p), p.commits]), [['GREEN', 10, 1], ['TIDY', 28, 4]]);
+    assert.deepEqual(phaseCountsOf(data.prs[0]), [['GREEN', 10, 1], ['TIDY', 28, 4]]);
     const { text } = openPage(data);
     assert.match(text, /GREEN 10m 1 commit(?!s)/);
     assert.match(text, /TIDY 28m 4 commits/);
   });
 
-  test('a commit that sets no phase counts in the phase whose ending commit comes next', async t => {
-    const counts = (t, events) => reportFor(t, events).prs.map(pr => pr.phases.map(p => [p.phase, p.commits]));
+  test('an update commit and a plain commit made during TIDY count in TIDY, and the counts sum to the log\'s 7 commits', t => {
     const demoWithStrays = [...DEMO_TIDY, committed('10:24', DEMO, 'update the old test for x'), plainCommit('10:26', DEMO, 'fix typo')];
-    await t.test('an update commit and a plain commit made during TIDY count in TIDY, and the counts sum to the log\'s 7 commits', t => {
-      const data = reportFor(t, demoWithStrays, 'demo');
-      assert.deepEqual(data.prs[0].phases.map(p => [p.phase, minutes(p), p.commits]), [['GREEN', 10, 1], ['TIDY', 28, 6]]);
-      assert.equal(data.prs[0].phases.reduce((sum, p) => sum + p.commits, 0), 7);
-    });
-    const rows = [
-      ['one command making design, red and update: the update counts in the phase that ends next', [
-        prompted('10:00', FEAT_A),
-        { ...committed('10:20', FEAT_A, 'x'), commits: [{ sha: 'd1', subject: 'slice-tdd: design for a' }, { sha: 'r1', subject: 'slice-tdd: red for a' }, { sha: 'u1', subject: 'slice-tdd: update x for a' }] },
-        committed('10:30', FEAT_A, 'green complete for a')],
-        [['DESIGN', 1], ['RED', 1], ['GREEN', 2]]],
-      ['a commit for a phase already passed counts in the phase that ends next', [
-        prompted('10:00', FEAT_A), committed('10:05', FEAT_A, 'tidy for a'), committed('10:10', FEAT_A, 'red for a'), committed('10:20', FEAT_A, 'review done for a')],
-        [['TIDY', 1], ['REVIEW', 2]]],
-      ['commits before the first phase-ending commit count in the first phase', [
-        prompted('10:00', FEAT_A), plainCommit('10:01', FEAT_A, 'Add a thing'), committed('10:02', FEAT_A, 'R7 laid for a'), committed('10:05', FEAT_A, 'acceptance tests for a')],
-        [['ACCEPT', 3]]],
-      ['a commit after the last phase ends is counted in no phase', [
-        prompted('10:00', FEAT_A), committed('10:05', FEAT_A, 'acceptance tests for a'), committed('10:20', FEAT_A, 'design for a'), plainCommit('10:30', FEAT_A, 'fix typo')],
-        [['ACCEPT', 1], ['DESIGN', 1]]],
-      ['ship and hand back both count in HAND BACK', [
-        prompted('10:00', FEAT_A), committed('10:05', FEAT_A, 'review done for a'), committed('10:10', FEAT_A, 'ship a'), committed('10:15', FEAT_A, 'hand back a')],
-        [['REVIEW', 1], ['HAND BACK', 2]]],
-    ];
-    for (const [what, events, phases] of rows)
-      await t.test(what, t => assert.deepEqual(counts(t, events), [phases]));
+    const data = reportFor(t, demoWithStrays, 'demo');
+    assert.deepEqual(phaseCountsOf(data.prs[0]), [['GREEN', 10, 1], ['TIDY', 28, 6]]);
+    assert.equal(data.prs[0].phases.reduce((sum, p) => sum + p.commits, 0), 7);
   });
 
   test('on the real feature, each phase counts the commits recorded for it', t => {
@@ -375,12 +360,12 @@ describe('the report', () => {
   });
 
   const skillCalled = (when, branch, skill = 'slice-tdd', session = 's') => ({ v: 1, t: at(when), event: 'PreToolUse', session, branch, tool: 'Skill', skill });
-  const step = (name, start, end, ms, waitedMs, more = {}) => ({ step: name, start: at(start), end: at(end), ms, waitedMs, ...more });
-  const round = (start, end, ms, commits, startedBy) => ({ start: at(start), end: at(end), ms, waitedMs: 0, commits, startedBy, session: 's' });
+  const step = (name, start, end, ms, idleMs, more = {}) => ({ step: name, start: at(start), end: at(end), ms, idleMs, ...more });
+  const round = (start, end, ms, commits, startedBy) => ({ start: at(start), end: at(end), ms, idleMs: 0, commits, startedBy });
   const stepNames = pr => pr.steps?.map(s => s.step);
   function assertStepsCover(pr) {
     const lastEnd = Math.max(...pr.steps.map(s => Date.parse(s.end)));
-    assert.equal(pr.steps.reduce((sum, s) => sum + s.ms + s.waitedMs, 0), lastEnd - Date.parse(pr.start), `PR ${pr.nn}: its steps add up to its first event → its last step's end`);
+    assert.equal(pr.steps.reduce((sum, s) => sum + s.ms + s.idleMs, 0), lastEnd - Date.parse(pr.start), `PR ${pr.nn}: its steps add up to its first event → its last step's end`);
   }
 
   const DEMO_Y = 'demo/02-y';
@@ -429,9 +414,9 @@ describe('the report', () => {
     const { data } = judgedReport(root, saying, labellingJudge(root));
     const [pr] = data.prs, keysOf = objects => [...new Set(objects.map(o => Object.keys(o).sort().join(' ')))];
     assert.deepEqual(Object.keys(pr).sort(), ['branch', 'nn', 'phases', 'slug', 'start', 'steps']);
-    assert.deepEqual(keysOf(pr.phases), ['commits end ms phase start waitedMs']);
-    assert.deepEqual(keysOf(pr.steps), ['end ms start step waitedMs', 'commits end ms rounds start step waitedMs']);
-    assert.deepEqual(keysOf(pr.steps.flatMap(s => s.rounds ?? [])), ['commits end ms session start startedBy waitedMs']);
+    assert.deepEqual(keysOf(pr.phases), ['commits end idleMs ms phase start']);
+    assert.deepEqual(keysOf(pr.steps), ['end idleMs ms start step', 'commits end idleMs ms rounds start step']);
+    assert.deepEqual(keysOf(pr.steps.flatMap(s => s.rounds ?? [])), ['commits end idleMs ms start startedBy']);
     assert.deepEqual(keysOf(data.cycles), ['delivered end ms start startedBy where']);
   });
 
@@ -462,7 +447,7 @@ describe('the report', () => {
       [[4782143, 502996], [310059, 0]], [[14336164, 255090], [291568, 0]], [[5527208, 356750], [324732, 0]], [[4635203, 0], [403594, 0]],
       [[2871558, 0], [59523, 0]], [[2262338, 0], [48938, 0]], [[2137734, 0], [76623, 0]]];
     assert.deepEqual(data.prs.map(stepNames), PR_LINK.map(() => ['build', 'boundary']), 'held until one combined PR, none publishes its own branch');
-    assert.deepEqual(data.prs.map(pr => pr.steps.map(s => [s.ms, s.waitedMs])), STEP_TIMES_COUNTED_FROM_FIXTURE);
+    assert.deepEqual(data.prs.map(pr => pr.steps.map(s => [s.ms, s.idleMs])), STEP_TIMES_COUNTED_FROM_FIXTURE);
     const [build, boundary] = data.prs[0].steps;
     assert.deepEqual([build.start, build.end, boundary.start, boundary.end],
       ['2026-12-14T16:16:23.929Z', '2026-12-14T17:44:29.068Z', '2026-12-14T17:44:29.068Z', '2026-12-14T17:49:39.127Z']);
@@ -569,8 +554,8 @@ describe('the report', () => {
 
   test('a PR sent back after publish shows its after-publish step, round by round', t => {
     const data = reportFor(t, [...DEMO_PUBLISHED, ...SENT_BACK_ONCE], 'demo');
-    const span = { start: at('13:00'), end: at('14:00'), ms: 60 * 60000, waitedMs: 0, commits: 3 };
-    assert.deepEqual(afterPublishOf(data.prs[0]), { step: 'after publish', ...span, rounds: [{ ...span, startedBy: SEND_BACK, session: 's' }] });
+    const span = { start: at('13:00'), end: at('14:00'), ms: 60 * 60000, idleMs: 0, commits: 3 };
+    assert.deepEqual(afterPublishOf(data.prs[0]), { step: 'after publish', ...span, rounds: [{ ...span, startedBy: SEND_BACK }] });
     assert.deepEqual(stepNames(data.prs[0]), ['build', 'boundary', 'publish', 'after publish']);
     assert.match(openPage(data).text, /after publish 1h00m 1 round · 3 commits .*round 1 1h00m 3 commits .* · started by 'reviewer says the retry loop swallows errors'/);
   });
@@ -618,7 +603,7 @@ describe('the report', () => {
       await t.test(what, t => {
         const step = afterPublishOf(reportFor(t, events, 'demo').prs.find(pr => pr.nn === nn));
         assert.deepEqual(step?.rounds.map(r => [r.startedBy, minutes(r), r.commits]), rounds);
-        if (step) assert.deepEqual([step.ms, step.waitedMs, step.commits], ['ms', 'waitedMs', 'commits'].map(key => step.rounds.reduce((sum, r) => sum + r[key], 0)));
+        if (step) assert.deepEqual([step.ms, step.idleMs, step.commits], ['ms', 'idleMs', 'commits'].map(key => step.rounds.reduce((sum, r) => sum + r[key], 0)));
       });
   });
 
@@ -640,12 +625,12 @@ describe('the report', () => {
     await t.test('an after-publish round in a second session ends at its push, whatever comes later', t => {
       const pr = reportFor(t, [...DEMO_PUBLISHED, ...inSession('b', [said('13:00', X, SEND_BACK), plainCommit('13:20', X, 'one'), pushed('14:00', X)]),
         stopped('15:00', X)], 'demo').prs[0];
-      assert.deepEqual(afterPublishOf(pr).rounds.map(r => [r.startedBy, minutes(r), r.commits, r.session]), [[SEND_BACK, 60, 1, 'b']]);
+      assert.deepEqual(afterPublishOf(pr).rounds.map(r => [r.startedBy, minutes(r), r.commits]), [[SEND_BACK, 60, 1]]);
     });
     await t.test('a review round in a second session ends at its own Stop, not at the first session\'s later events', t => {
       const pr = reportFor(t, [...DEMO_BUILD, ...inSession('b', [said('12:05', X, FIRST), plainCommit('12:10', X, 'X works, renamed.'), stopped('12:12', X),
         prompted('12:40', X), published('12:42', X), stopped('12:43', X)]), prompted('13:00', X), stopped('13:05', X)], 'demo').prs[0];
-      assert.deepEqual(reviewFixesOf(pr).rounds.map(r => [r.startedBy, minutes(r), r.commits, r.session]), [[FIRST, 7, 1, 'b']]);
+      assert.deepEqual(reviewFixesOf(pr).rounds.map(r => [r.startedBy, minutes(r), r.commits]), [[FIRST, 7, 1]]);
     });
   });
 
@@ -658,9 +643,9 @@ describe('the report', () => {
 
   test("review fixes count rounds from the user's send-back prompt, not the round's first commit", t => {
     const pr = reportFor(t, SENT_BACK_AT_REVIEW, 'demo').prs[0];
-    const span = { start: at('12:05'), end: at('12:45'), ms: 40 * 60000, waitedMs: 0, commits: 2 };
+    const span = { start: at('12:05'), end: at('12:45'), ms: 40 * 60000, idleMs: 0, commits: 2 };
     const { rounds: [{ unjudged, ...round }], ...step } = reviewFixesOf(pr);
-    assert.deepEqual({ ...step, rounds: [round] }, { step: 'review fixes', ...span, rounds: [{ ...span, startedBy: SPLIT, session: 's' }] });
+    assert.deepEqual({ ...step, rounds: [round] }, { step: 'review fixes', ...span, rounds: [{ ...span, startedBy: SPLIT }] });
     assertStepsCover(pr);
   });
 
@@ -721,7 +706,7 @@ describe('the report', () => {
   test('the feature view shows a spec step with its running time, before the plan and the PRs', t => {
     const data = reportFor(t, [...SPEC_SESSION, ...PLAN_SESSION, ...DEMO_BUILD], 'demo');
     assert.deepEqual(data.featureSteps.map(s => s.step), ['spec', 'plan']);
-    assert.deepEqual(data.featureSteps[0], SPEC, 'its 2h wait on you is in waitedMs, not ms');
+    assert.deepEqual(data.featureSteps[0], SPEC, 'its 2h wait on you is in idleMs, not ms');
     assert.match(openPage(data).text, /spec 30m .*plan 20m .*PR 01 /);
   });
 
@@ -750,8 +735,8 @@ describe('the report', () => {
   test('on the real feature, the spec and plan steps appear with times from the log', t => {
     const { data } = reportOn(scratch(t), SPEC_PLAN_FIXTURE, 'flow-observability');
     const COUNTED_FROM_TRANSCRIPT = [
-      { step: 'spec', start: '2026-12-17T21:58:10.895Z', end: '2026-12-17T22:20:06.291Z', ms: 253862, waitedMs: 1061534 },
-      { step: 'plan', start: '2026-12-17T22:20:32.521Z', end: '2026-12-17T23:14:44.595Z', ms: 533988, waitedMs: 2718086 }];
+      { step: 'spec', start: '2026-12-17T21:58:10.895Z', end: '2026-12-17T22:20:06.291Z', ms: 253862, idleMs: 1061534 },
+      { step: 'plan', start: '2026-12-17T22:20:32.521Z', end: '2026-12-17T23:14:44.595Z', ms: 533988, idleMs: 2718086 }];
     assert.deepEqual(data.featureSteps, COUNTED_FROM_TRANSCRIPT);
     assert.match(openPage(data).text, /spec 4m .*plan 8m /);
   });
@@ -1731,7 +1716,7 @@ ${ANSWER_BY_KINDS}`);
 
     test('the next phase shows its own time, its time not running no longer cancelled by the crashed turn', t => {
       const review = phaseOf(reportFor(t, crashedFeature(), 'f').prs[1], 'REVIEW');
-      assert.deepEqual([review.ms, review.waitedMs, review.commits, review.incomplete], [25 * MIN, 5 * MIN, 2, undefined]);
+      assert.deepEqual([review.ms, review.idleMs, review.commits, review.incomplete], [25 * MIN, 5 * MIN, 2, undefined]);
     });
 
     test('a lost phase commit folds into the next phase, which is marked incomplete', t => {
@@ -1801,7 +1786,7 @@ ${ANSWER_BY_KINDS}`);
             sessionStart(on16('10:50'), FEAT_A, S1, source), ran(on16('10:55'), FEAT_A, S1), committed(on16('11:00'), FEAT_A, 'tidy for x'), stopped(on16('11:01'), FEAT_A)]),
             ...inSession(S2, [prompted(on16('11:10'), FEAT_A), stopped(on16('11:12'), FEAT_A)])]);
           assertNothingIncomplete(data);
-          assert.deepEqual([minutes(phaseOf(data.prs[0], 'TIDY')), phaseOf(data.prs[0], 'TIDY').waitedMs], [16, 4 * MIN]);
+          assert.deepEqual([minutes(phaseOf(data.prs[0], 'TIDY')), phaseOf(data.prs[0], 'TIDY').idleMs], [16, 4 * MIN]);
         });
     });
 
@@ -1847,7 +1832,7 @@ ${ANSWER_BY_KINDS}`);
 
     test("a crashed session's open subagent no longer runs over the next session's time not running", t => {
       const pr = reportFor(t, [...throughGreen(CRASHED, S1), ...subagent(on16('10:46'), null, CRASHED, 'a1', S1), ...finishedFromTidy(CRASHED, S2)], 'f').prs[0];
-      assert.deepEqual([phaseOf(pr, 'REVIEW').ms, phaseOf(pr, 'REVIEW').waitedMs], [25 * MIN, 5 * MIN]);
+      assert.deepEqual([phaseOf(pr, 'REVIEW').ms, phaseOf(pr, 'REVIEW').idleMs], [25 * MIN, 5 * MIN]);
     });
   });
 });
@@ -1872,8 +1857,8 @@ describe('the page', () => {
   test("a phase's time is its running time, with the time not running beside its range", () => {
     const page = openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [
       { nn: '01', slug: 'a', branch: 'feat/01-a', start: local(9, 5), phases: [
-        { phase: 'ACCEPT', start: local(9, 5), end: local(9, 30), ms: 25 * 60000, waitedMs: 0, commits: 1 },
-        { phase: 'DESIGN', start: local(9, 30), end: local(9, 58), ms: 12 * 60000 + 1, waitedMs: 15 * 60000 + 59999, commits: 1 },
+        { phase: 'ACCEPT', start: local(9, 5), end: local(9, 30), ms: 25 * 60000, idleMs: 0, commits: 1 },
+        { phase: 'DESIGN', start: local(9, 30), end: local(9, 58), ms: 12 * 60000 + 1, idleMs: 15 * 60000 + 59999, commits: 1 },
         { phase: 'TIDY', start: local(9, 58), end: local(10, 0), ms: 2 * 60000, commits: 4 }] }] });
     assert.match(page.text, /the time the agent was working in each, and each phase's commit count · written/);
     assert.match(page.text, /ACCEPT 25m 1 commit Dec 14 09:05 → Dec 14 09:30 DESIGN 12m 1 commit Dec 14 09:30 → Dec 14 09:58 · 15m not running TIDY 2m 4 commits Dec 14 09:58 → Dec 14 10:00 boundary — review fixes — publish — after publish — ?$/);
@@ -1881,11 +1866,11 @@ describe('the page', () => {
   test("each PR lists its loop steps with slice-tdd's phases inside build, an absent step as —, and a by-hand PR with no figures", () => {
     const page = openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [
       { nn: '01', slug: 'a', branch: 'feat/01-a', start: local(9, 0),
-        phases: [{ phase: 'ACCEPT', start: local(9, 0), end: local(9, 20), ms: 20 * 60000, waitedMs: 0, commits: 1 }],
-        steps: [{ step: 'build', start: local(9, 0), end: local(9, 20), ms: 20 * 60000, waitedMs: 0 },
-          { step: 'boundary', start: local(9, 20), end: local(9, 26), ms: 6 * 60000, waitedMs: 0 },
-          { step: 'review fixes', start: local(9, 30), end: local(9, 41), ms: 11 * 60000, waitedMs: 0, commits: 1,
-            rounds: [{ start: local(9, 30), end: local(9, 41), ms: 11 * 60000, waitedMs: 0, commits: 1, startedBy: 'fix it', session: 's' }] }] },
+        phases: [{ phase: 'ACCEPT', start: local(9, 0), end: local(9, 20), ms: 20 * 60000, idleMs: 0, commits: 1 }],
+        steps: [{ step: 'build', start: local(9, 0), end: local(9, 20), ms: 20 * 60000, idleMs: 0 },
+          { step: 'boundary', start: local(9, 20), end: local(9, 26), ms: 6 * 60000, idleMs: 0 },
+          { step: 'review fixes', start: local(9, 30), end: local(9, 41), ms: 11 * 60000, idleMs: 0, commits: 1,
+            rounds: [{ start: local(9, 30), end: local(9, 41), ms: 11 * 60000, idleMs: 0, commits: 1, startedBy: 'fix it' }] }] },
       { nn: '02', slug: 'b', branch: 'feat/02-b', start: local(10, 0), byHand: true, phases: [], steps: [] }] });
     assert.match(page.text, /each PR's slice-loop steps, slice-tdd's phases inside build: the time the agent was working in each, and each phase's commit count · written/);
     assert.match(page.text, /build 20m Dec 14 09:00 → Dec 14 09:20 ACCEPT 20m 1 commit .*boundary 6m .*review fixes 11m 1 round(?!s) .*publish — /);
@@ -1895,7 +1880,7 @@ describe('the page', () => {
   test('the page shows the spec and plan steps before the PRs, an absent one as —, and renders a page written before them', () => {
     const PR = { nn: '01', slug: 'a', branch: 'feat/01-a', start: local(11, 0), phases: [], steps: [] };
     const page = openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [PR],
-      featureSteps: [{ step: 'plan', start: local(9, 0), end: local(9, 50), ms: 20 * 60000 + 59999, waitedMs: 30 * 60000 }] });
+      featureSteps: [{ step: 'plan', start: local(9, 0), end: local(9, 50), ms: 20 * 60000 + 59999, idleMs: 30 * 60000 }] });
     assert.match(page.text, /spec — plan 20m Dec 14 09:00 → Dec 14 09:50 · 30m not running .*PR 01 /);
     assert.match(openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [PR] }).text, /spec — plan — .*PR 01 /);
   });
@@ -1903,14 +1888,14 @@ describe('the page', () => {
     const at = (hh, mm) => local(hh, mm);
     const said = (kind, text) => ({ kind, text, t: at(9, 1) });
     const page = openPage({ v: 1, feature: 'feat', generated: at(12, 0), judgeProblem: 'judge failed: judge broke',
-      featureSteps: [{ step: 'spec', start: at(8, 0), end: at(8, 5), ms: 5 * 60000, waitedMs: 0, interventions: [said('retry', 'again please'), said('retry', 'once more')] }],
+      featureSteps: [{ step: 'spec', start: at(8, 0), end: at(8, 5), ms: 5 * 60000, idleMs: 0, interventions: [said('retry', 'again please'), said('retry', 'once more')] }],
       prs: [{ nn: '01', slug: 'a', branch: 'feat/01-a', start: at(9, 0),
         phases: [
-          { phase: 'DESIGN', start: at(9, 0), end: at(9, 9), ms: 9 * 60000, waitedMs: 0, commits: 1, unjudged: 2,
+          { phase: 'DESIGN', start: at(9, 0), end: at(9, 9), ms: 9 * 60000, idleMs: 0, commits: 1, unjudged: 2,
             interventions: [said('rework', 'redo it'), said('correction', 'not <that>'), said('correction', 'b')] },
-          { phase: 'TIDY', start: at(9, 9), end: at(9, 10), ms: 60000, waitedMs: 0, commits: 1, unjudged: 1 }],
-        steps: [{ step: 'build', start: at(9, 0), end: at(9, 10), ms: 10 * 60000, waitedMs: 0 },
-          { step: 'publish', start: at(9, 10), end: at(9, 13), ms: 3 * 60000, waitedMs: 0, interventions: [said('correction', 'push it')] }] }] });
+          { phase: 'TIDY', start: at(9, 9), end: at(9, 10), ms: 60000, idleMs: 0, commits: 1, unjudged: 1 }],
+        steps: [{ step: 'build', start: at(9, 0), end: at(9, 10), ms: 10 * 60000, idleMs: 0 },
+          { step: 'publish', start: at(9, 10), end: at(9, 13), ms: 3 * 60000, idleMs: 0, interventions: [said('correction', 'push it')] }] }] });
     assert.match(page.text, /judge failed: judge broke/);
     assert.match(page.text, /spec 5m [^']*? 2 interventions 2 retries: 'again please'; 'once more' plan — /);
     assert.match(page.text, /DESIGN 9m [^']*? 3 interventions 2 corrections: 'not &lt;that&gt;'; 'b' 1 rework: 'redo it' 2 unjudged TIDY 1m [^']*? 1 unjudged boundary — /);
@@ -1920,9 +1905,9 @@ describe('the page', () => {
   });
 
   test('the page shows after publish round by round, each with its commits and the prompt that started it, and — when there is none', () => {
-    const span = (from, to, ms, commits, more = {}) => ({ start: local(...from), end: local(...to), ms, waitedMs: 0, commits, ...more });
-    const rounds = [span([13, 0], [14, 0], 60 * 60000, 3, { startedBy: 'reviewer says <the>\n retry loop swallows errors', session: 's' }),
-      span([15, 0], [15, 20], 20 * 60000, 0, { startedBy: 'is it bounded?', session: 's' })];
+    const span = (from, to, ms, commits, more = {}) => ({ start: local(...from), end: local(...to), ms, idleMs: 0, commits, ...more });
+    const rounds = [span([13, 0], [14, 0], 60 * 60000, 3, { startedBy: 'reviewer says <the>\n retry loop swallows errors' }),
+      span([15, 0], [15, 20], 20 * 60000, 0, { startedBy: 'is it bounded?' })];
     const pr = (nn, steps) => ({ nn, slug: nn, branch: `feat/${nn}`, start: local(9, 0), phases: [], steps });
     const page = openPage({ v: 1, feature: 'feat', generated: local(16, 0), prs: [
       pr('01', [{ step: 'after publish', ...span([13, 0], [15, 20], 80 * 60000, 3), rounds }]), pr('02', [])] });
@@ -1933,10 +1918,10 @@ describe('the page', () => {
   });
 
   test('the page shows review fixes round by round, with corrections under their round', () => {
-    const span = (from, to, ms, commits, more = {}) => ({ start: local(...from), end: local(...to), ms, waitedMs: 0, commits, ...more });
+    const span = (from, to, ms, commits, more = {}) => ({ start: local(...from), end: local(...to), ms, idleMs: 0, commits, ...more });
     const corrected = text => ({ kind: 'correction', text, t: local(12, 15) });
-    const rounds = [span([12, 5], [12, 45], 40 * 60000, 2, { startedBy: 'split it', session: 's', interventions: [corrected('no, keep the header')] }),
-      span([13, 0], [13, 10], 10 * 60000, 1, { startedBy: 'rename it', session: 's' })];
+    const rounds = [span([12, 5], [12, 45], 40 * 60000, 2, { startedBy: 'split it', interventions: [corrected('no, keep the header')] }),
+      span([13, 0], [13, 10], 10 * 60000, 1, { startedBy: 'rename it' })];
     const page = openPage({ v: 1, feature: 'feat', generated: local(16, 0), prs: [{ nn: '01', slug: 'a', branch: 'feat/01-a', start: local(9, 0), phases: [],
       steps: [{ step: 'review fixes', ...span([12, 5], [13, 10], 65 * 60000, 3), rounds }] }] });
     assert.match(page.text, /review fixes 1h05m 2 rounds · 3 commits Dec 14 12:05 → Dec 14 13:10 round 1 40m 2 commits Dec 14 12:05 → Dec 14 12:45 · started by 'split it' 1 intervention 1 correction: 'no, keep the header' round 2 10m 1 commit Dec 14 13:00 → Dec 14 13:10 · started by 'rename it' publish — /);
@@ -1956,7 +1941,7 @@ describe('the page', () => {
   test("a step past an hour reads in hours on a feature's page", () => {
     const { text } = openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [
       { nn: '01', slug: 'a', branch: 'feat/01-a', start: local(9, 0), phases: [
-        { phase: 'ACCEPT', start: local(9, 0), end: local(10, 15), ms: 75 * 60000, waitedMs: 0, commits: 1 }] }] });
+        { phase: 'ACCEPT', start: local(9, 0), end: local(10, 15), ms: 75 * 60000, idleMs: 0, commits: 1 }] }] });
     assert.match(text, /ACCEPT 1h15m /);
   });
 
@@ -1976,7 +1961,7 @@ describe('the page', () => {
   });
 
   test('a long quote is cut at 200 characters, its whitespace collapsed', () => {
-    const step = interventions => ({ step: 'plan', start: local(9, 0), end: local(9, 5), ms: 5 * 60000, waitedMs: 0, interventions });
+    const step = interventions => ({ step: 'plan', start: local(9, 0), end: local(9, 5), ms: 5 * 60000, idleMs: 0, interventions });
     const quoted = text => openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [], featureSteps: [step([{ kind: 'correction', text, t: local(9, 1) }])] }).text;
     assert.match(quoted(`a\n\n  b ${'x'.repeat(300)}`), new RegExp(`1 correction: 'a b ${'x'.repeat(196)}…'`));
     assert.match(quoted('y'.repeat(200)), new RegExp(`1 correction: '${'y'.repeat(200)}'`), 'exactly 200 is shown whole');
