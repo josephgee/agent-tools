@@ -74,15 +74,84 @@ function withoutRecordedAgain(events) {
 
 function prsOf(feature, events) {
   const prBranch = new RegExp(`^${feature.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(\\d+)-(.+)$`);
-  const eventsOf = new Map();
-  for (const e of events) if (prBranch.test(e.branch)) eventsOf.set(e.branch, [...eventsOf.get(e.branch) ?? [], e]);
-  return [...eventsOf].map(([branch, prEvents]) => {
+  return [...groupBy(events.filter(e => prBranch.test(e.branch)), e => e.branch)].map(([branch, prEvents]) => {
     const [, nn, slug] = prBranch.exec(branch);
-    return { nn, slug, branch, start: prEvents[0].t, phases: phasesOf(prEvents) };
+    const sessions = new Set(prEvents.map(e => e.session));
+    const waits = userWaits(events.filter(e => sessions.has(e.session)));
+    return { nn, slug, branch, start: prEvents[0].t, phases: phasesOf(prEvents, waits) };
   }).sort((a, b) => Number(a.nn) - Number(b.nn));
 }
 
-function phasesOf(prEvents) {
+function groupBy(items, keyOf) {
+  const groups = new Map();
+  for (const item of items) groups.set(keyOf(item), [...groups.get(keyOf(item)) ?? [], item]);
+  return groups;
+}
+
+function userWaits(events) {
+  const endOfEvents = Date.parse(events[events.length - 1].t);
+  const waits = [], working = subagentSpans(events, endOfEvents);
+  for (const sessionEvents of groupBy(events.filter(e => e.agent_id === undefined), e => e.session).values()) {
+    const session = waitsAndTurnsOf(sessionEvents, endOfEvents);
+    waits.push(...session.waits);
+    working.push(...session.turns);
+  }
+  return merged(waits.flatMap(wait => without(wait, working)));
+}
+
+function subagentSpans(events, endOfEvents) {
+  const spans = [], startOf = new Map();
+  for (const { event, t, agent_id } of events) {
+    if (event === 'SubagentStart') startOf.set(agent_id, Date.parse(t));
+    if (event !== 'SubagentStop' || !startOf.has(agent_id)) continue;
+    spans.push([startOf.get(agent_id), Date.parse(t)]);
+    startOf.delete(agent_id);
+  }
+  return [...spans, ...[...startOf.values()].map(start => [start, endOfEvents])];
+}
+
+function waitsAndTurnsOf(sessionEvents, endOfEvents) {
+  const waits = [], turns = [];
+  let turnStart = null, stoppedAt = null;
+  for (const { event, t } of sessionEvents) {
+    if (event === 'Stop') stoppedAt = Date.parse(t);
+    if (event !== 'UserPromptSubmit') continue;
+    if (stoppedAt === null) {
+      turnStart ??= Date.parse(t);
+      continue;
+    }
+    waits.push([stoppedAt, Date.parse(t)]);
+    if (turnStart !== null) turns.push([turnStart, stoppedAt]);
+    turnStart = Date.parse(t);
+    stoppedAt = null;
+  }
+  if (turnStart !== null) turns.push([turnStart, stoppedAt ?? endOfEvents]);
+  return { waits, turns };
+}
+
+function without(span, cuts) {
+  let parts = [span];
+  for (const removed of cuts) parts = parts.flatMap(part => cut(part, removed));
+  return parts;
+}
+
+function cut([from, to], [a, b]) {
+  if (b <= from || a >= to) return [[from, to]];
+  const before = [from, a], after = [b, to];
+  return [before, after].filter(([x, y]) => x < y);
+}
+
+function merged(spans) {
+  const out = [];
+  for (const [from, to] of spans.toSorted((p, q) => p[0] - q[0])) {
+    const last = out[out.length - 1];
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else out.push([from, to]);
+  }
+  return out;
+}
+
+function phasesOf(prEvents, waits) {
   const ends = [];
   let furthest = -1;
   for (const { t, commits } of prEvents) {
@@ -98,13 +167,18 @@ function phasesOf(prEvents) {
   return reached.map(({ phase, end }) => {
     const start = from;
     from = end;
-    return { phase, start, end, ms: Date.parse(end) - Date.parse(start) };
+    const waitedMs = overlapMs(waits, Date.parse(start), Date.parse(end));
+    return { phase, start, end, ms: Date.parse(end) - Date.parse(start) - waitedMs, waitedMs };
   });
 }
 
 function rankOf(subject) {
   const what = /^slice-tdd: (.*)$/.exec(subject)?.[1];
   return what === undefined ? -1 : PHASE_END_SUBJECTS.findIndex(([, marks]) => marks.test(what));
+}
+
+function overlapMs(spans, from, to) {
+  return spans.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(b, to) - Math.max(a, from)), 0);
 }
 
 function writePage(dir, data) {

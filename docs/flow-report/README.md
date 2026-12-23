@@ -36,7 +36,9 @@ branches, `<feature-slug>/NN-<slug>`, and writes `index.html` and `data.js` to
 Each PR lists the slice-tdd phases its commits mark, in order, with the time each took: from the
 end of the phase before it (the first, from the branch's first logged event) to its own last
 commit. A commit counts only on the branch that first recorded it, and a commit for a phase
-already passed changes nothing. Times are wall-clock; time spent waiting for you is still in them.
+already passed changes nothing. A phase's time leaves out the time the agent waited on you: from a
+session's last Stop to your next prompt, less any time a subagent or another session's turn on the
+branch was still working. The page notes that wait beside the phase's range.
 
 A phase is named by its commit subjects, `slice-tdd: <what>`: `PHASE_END_SUBJECTS` in
 `flow-report` maps each phase to them, and is the one place to update when slice-tdd's subjects
@@ -46,4 +48,5 @@ change. HAND BACK is slice-tdd's SHIP step.
 
 `node --test docs/flow-report/flow-report.test.mjs` — runs the hook, the install and the report in
 throwaway repos and HOMEs. `fixtures/flow-view-pr-link.events.jsonl` is a real feature's log,
-trimmed to each PR's first event and its phase commits.
+trimmed to each PR's first event, its phase commits, and its sessions' Stops, prompts (without
+their text) and subagent starts and stops.
