@@ -1,6 +1,6 @@
 # flow-report
 
-How long a finished feature's spec and plan took, and each slice-loop step and slice-tdd phase, how many commits each phase made, and where you had to step in, from a log Claude Code's hooks keep.
+How long a finished feature's spec and plan took, and each slice-loop step and slice-tdd phase, how many commits each phase made, where you had to step in, and how long each request took to deliver you something, from a log Claude Code's hooks keep.
 A tool you run, not part of any skill.
 
 ## Install the hook, once
@@ -97,6 +97,24 @@ A step that never happened shows as `—`. A PR is **by hand** — no figures �
 navigator skill, or when it has no slice-tdd commit or skill call and its first commit came in the
 turn that squashed it. Logs written before the hook recorded resets and pushes read boundary, review
 fixes and publish as absent.
+
+### Cycles
+
+Between spec and plan and the PRs, the page lists the feature's **cycles** in time order: each
+runs from a request you typed (a slash command counts; a harness message doesn't) to the main
+session's last Stop before your next one, so a Stop while background work runs stays inside it.
+Its time is wall-clock, waits included, unlike the steps'. A cycle is a PR's when it stops on the
+PR's branch, else when you asked on it; else the spec's or plan's when that step's run in the same
+session holds its Stop; else not the feature's. A by-hand PR's cycles aren't listed, nor is a
+request with no Stop after it. The log holds none of the agent's words, so what a cycle delivered
+is inferred: in spec, a **question**; in plan, a **plan to agree** once `slices-<feature>.md` has
+been named, else a question; in a PR, a **slice review** from the squash until publish, a **gate**
+while ACCEPT is its last finished phase, else a question. Known limits: a side answer takes its
+step's label; a question during DESIGN before the gate reads as gate; a departure re-running the
+gate reads as question; after "publish", the next PR's strategy question reads as question on the
+previous PR, and after "hold" as slice review; in slice-plan the cycle after "yes" reads as plan to
+agree; cycles after publish read as question; a user interrupt (no Stop) merges two requests into
+one cycle; internal mode never shows a gate.
 
 ### Interventions
 

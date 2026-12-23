@@ -710,6 +710,97 @@ describe('the report', () => {
       await t.test(what, t => assert.deepEqual(specPlanSteps(t, events), steps));
   });
 
+  const atSecond = (time, second) => `${at(time).slice(0, 17)}${second}.000Z`;
+  const cycle = (where, delivered, start, end, ms, startedBy) => ({ where, delivered, start: at(start), end: at(end), ms, startedBy });
+  const NOTIFIED = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>';
+  const PEER_DONE = 'Another Claude session sent a message:\n<agent-message from="fork">done</agent-message>';
+  const DEMO_C = 'demo/03-c';
+  const builtThroughSquash = (branch, times) => [...times.slice(0, -1).map(([when, subject]) => committed(when, branch, subject)),
+    squashed(times.at(-1)[0], branch, 'main')];
+
+  test('the feature view lists a feature\'s cycles in order, each with its label and time', t => {
+    const ANSWER = 'CSV only';
+    const data = reportFor(t, [
+      invoked('08:50', 'feature-spec', 'a'), named('08:51', ['spec-demo.md'], 'a'), stopped('08:55', 'main', 'a'),
+      said(atSecond('09:00', '00'), 'main', ANSWER, 'a'), stopped(atSecond('09:00', '20'), 'main', 'a'),
+      invoked('10:00', 'slice-plan', 'b'), named('10:05', ['slices-demo.md'], 'b'), stopped('10:12', 'main', 'b'),
+      said('11:00', DEMO, 'build PR 01'), skillCalled('11:01', DEMO),
+      ...builtThroughSquash(DEMO, [['11:10', 'acceptance tests for x'], ['11:20', 'design for x'], ['11:35', 'hand back x'], ['11:40']]), stopped('11:41', DEMO)], 'demo');
+    assert.deepEqual(data.cycles?.map(c => [c.where, c.delivered, c.ms]), [
+      ['spec', 'question', 5 * 60000], ['spec', 'question', 20000], ['plan', 'plan to agree', 12 * 60000], ['PR 01', 'slice review', 41 * 60000]]);
+    assert.match(openPage(data).text, /spec → question 5m .*spec → question 20s .*plan → plan to agree 12m .*PR 01 → slice review 41m .*PR 01 · /);
+  });
+
+  test('a cycle runs from a request to the delivery it ends at, labelled by what was delivered', async t => {
+    const A = DEMO, Y = DEMO_Y;
+    const rows = [
+      ['slice review: a request ending at the boundary\'s squash, subagents and all', [
+        said('10:02', DEMO_C, 'build PR 03'), skillCalled('10:03', DEMO_C), ...subagent('10:05', '10:30', DEMO_C),
+        ...builtThroughSquash(DEMO_C, [['10:10', 'acceptance tests for c'], ['10:20', 'design for c'], ['10:35', 'green complete for c'], ['10:45', 'hand back c'], ['10:48']]),
+        stopped('10:49', DEMO_C)],
+        [cycle('PR 03', 'slice review', '10:02', '10:49', 47 * 60000, 'build PR 03')]],
+      ['question: an answer in a spec step', [
+        invoked('08:50', 'feature-spec'), named('08:51', ['spec-demo.md'], 's'), stopped('08:55', 'main'),
+        said(atSecond('09:00', '00'), 'main', 'CSV only'), stopped(atSecond('09:00', '20'), 'main')],
+        [cycle('spec', 'question', '08:50', '08:55', 5 * 60000, '/feature-spec demo'),
+          cycle('spec', 'question', atSecond('09:00', '00'), atSecond('09:00', '20'), 20000, 'CSV only')]],
+      ['gate: a request ending after the acceptance tests, before the design commit', [
+        committed('09:50', DEMO_C, 'acceptance tests for c'), said('10:00', DEMO_C, 'go'), stopped('10:25', DEMO_C),
+        said('10:40', DEMO_C, 'yes'), ...builtThroughSquash(DEMO_C, [['10:45', 'design for c'], ['11:00', 'hand back c'], ['11:05']]), stopped('11:06', DEMO_C)],
+        [cycle('PR 03', 'gate', '10:00', '10:25', 25 * 60000, 'go'), cycle('PR 03', 'slice review', '10:40', '11:06', 26 * 60000, 'yes')]],
+      ['question: a request ending after the design commit, before the squash, is past the gate', [
+        committed('09:50', DEMO_C, 'acceptance tests for c'), committed('10:00', DEMO_C, 'design for c'),
+        said('10:10', DEMO_C, 'go on'), stopped('10:20', DEMO_C)],
+        [cycle('PR 03', 'question', '10:10', '10:20', 10 * 60000, 'go on')]],
+      ['plan to agree: a request ending once the plan file is named', [
+        invoked('07:50', 'slice-plan'), stopped('07:51', 'main'),
+        said('08:00', 'main', 'three slices'), named('08:05', ['slices-demo.md'], 's'), stopped('08:12', 'main')],
+        [cycle('plan', 'question', '07:50', '07:51', 60000, '/slice-plan demo'), cycle('plan', 'plan to agree', '08:00', '08:12', 12 * 60000, 'three slices')]],
+      ['background work: a Stop while a subagent runs stays inside the cycle', [
+        said('10:00', A, 'run it in the background'), ...subagent('10:01', '10:18', A), stopped('10:05', A),
+        said('10:20', A, NOTIFIED), stopped('10:30', A), said('10:40', A, 'next'), stopped('10:41', A)],
+        [cycle('PR 01', 'question', '10:00', '10:30', 30 * 60000, 'run it in the background'), cycle('PR 01', 'question', '10:40', '10:41', 60000, 'next')]],
+      ['a cycle after publish is not slice review', [
+        said('10:00', A, 'build PR 01'), skillCalled('10:01', A),
+        ...builtThroughSquash(A, [['10:10', 'acceptance tests for x'], ['10:20', 'design for x'], ['11:00', 'hand back x'], ['11:06']]), stopped('11:07', A),
+        said('11:20', A, 'publish'), published('11:22', A), stopped('11:23', A)],
+        [cycle('PR 01', 'slice review', '10:00', '11:07', 67 * 60000, 'build PR 01'), cycle('PR 01', 'question', '11:20', '11:23', 3 * 60000, 'publish')]],
+      ['a harness-opened turn opens no cycle, and one after a request stays in its cycle', [
+        said('09:50', A, NOTIFIED), stopped('09:55', A),
+        said('10:00', A, 'build it'), stopped('10:10', A), said('10:12', A, PEER_DONE), stopped('10:15', A)],
+        [cycle('PR 01', 'question', '10:00', '10:15', 15 * 60000, 'build it')]],
+      ['a by-hand PR\'s cycles are dropped', [
+        said('10:00', A, 'build PR 01'), stopped('10:05', A),
+        said('13:00', Y, 'drive with me'), skillCalled('13:01', Y, 'navigator'), plainCommit('13:20', Y, 'step'), stopped('13:30', Y)],
+        [cycle('PR 01', 'question', '10:00', '10:05', 5 * 60000, 'build PR 01')]],
+      ['a plain-text request before the Skill call is still the spec\'s or the plan\'s', [
+        said('09:00', 'main', 'spec the csv export'), skillCalled('09:01', 'main', 'feature-spec'), named('09:02', ['spec-demo.md'], 's'), stopped('09:10', 'main'),
+        said('10:00', 'main', 'now plan it'), skillCalled('10:01', 'main', 'slice-plan'), named('10:05', ['slices-demo.md'], 's'), stopped('10:20', 'main')],
+        [cycle('spec', 'question', '09:00', '09:10', 10 * 60000, 'spec the csv export'),
+          cycle('plan', 'plan to agree', '10:00', '10:20', 20 * 60000, 'now plan it')]],
+      ['a request on a PR\'s branch that stops off every PR\'s branch stays that PR\'s', [
+        said('10:00', A, 'check out main'), stopped('10:05', 'main')],
+        [cycle('PR 01', 'question', '10:00', '10:05', 5 * 60000, 'check out main')]],
+      ['a request on one PR\'s branch that stops on another\'s is the Stop\'s PR', [
+        said('10:00', A, 'switch to PR 03'), stopped('10:05', DEMO_C)],
+        [cycle('PR 03', 'question', '10:00', '10:05', 5 * 60000, 'switch to PR 03')]],
+      ['a cycle in none of the feature\'s steps is not listed', [
+        said('09:00', 'main', 'what next?'), stopped('09:01', 'main'), said('09:10', 'other/01-z', 'fix z'), stopped('09:20', 'other/01-z'),
+        said('10:00', A, 'build PR 01'), stopped('10:05', A)],
+        [cycle('PR 01', 'question', '10:00', '10:05', 5 * 60000, 'build PR 01')]],
+      ['a request with no Stop after it is not listed', [
+        said('10:00', A, 'build PR 01'), stopped('10:05', A), said('10:10', A, 'and then?')],
+        [cycle('PR 01', 'question', '10:00', '10:05', 5 * 60000, 'build PR 01')]],
+      ['a cycle in another session during a spec run is not the spec\'s', [
+        invoked('09:00', 'feature-spec', 'a'), named('09:01', ['spec-demo.md'], 'a'), stopped('09:05', 'main', 'a'),
+        said('09:10', 'main', 'unrelated', 'o'), stopped('09:12', 'main', 'o'),
+        said('09:20', 'main', 'CSV only', 'a'), stopped('09:30', 'main', 'a')],
+        [cycle('spec', 'question', '09:00', '09:05', 5 * 60000, '/feature-spec demo'), cycle('spec', 'question', '09:20', '09:30', 10 * 60000, 'CSV only')]],
+    ];
+    for (const [what, events, cycles] of rows)
+      await t.test(what, t => assert.deepEqual(reportFor(t, events, 'demo').cycles, cycles));
+  });
+
   const CALLS_FILE = 'judge-calls', KINDS_FILE = 'judge-kinds.json';
   function writeJudge(dir, answer) {
     const file = path.join(dir, 'judge');
@@ -777,8 +868,8 @@ ${ANSWER_BY_KINDS}`);
       said('11:20', DEMO, 'publish'), published('11:22', DEMO), stopped('11:23', DEMO)], judge);
     assert.deepEqual(judgedTexts(root), [['slice-tdd · DESIGN', 'approved'], ['slice-loop · publish', 'publish']]);
     assert.deepEqual(listed(data), []);
-    const { text } = openPage(data);
-    assert.doesNotMatch(text, /approved/);
+    const { html, text } = openPage(data);
+    assert.doesNotMatch(html.match(/<section class="pr">.*?<\/section>/s)[0], /approved/, 'no step of the PR shows it');
     assert.doesNotMatch(text, /\d+ interventions?\b/);
   });
 
@@ -1143,6 +1234,17 @@ describe('the page', () => {
     const page = openPage({ v: 1, feature: 'feat', generated: local(16, 0), prs: [{ nn: '01', slug: 'a', branch: 'feat/01-a', start: local(9, 0), phases: [],
       steps: [{ step: 'review fixes', ...span([12, 5], [13, 10], 65 * 60000, 3), rounds }] }] });
     assert.match(page.text, /review fixes 65m 2 rounds · 3 commits Dec 14 12:05 → Dec 14 13:10 round 1 40m 2 commits Dec 14 12:05 → Dec 14 12:45 · started by 'split it' 1 intervention 1 correction: 'no, keep the header' round 2 10m 1 commit Dec 14 13:00 → Dec 14 13:10 · started by 'rename it' publish — /);
+  });
+
+  test('the page lists the cycles after spec and plan, before the PRs, as wall-clock times, and none when there are none', () => {
+    const pageCycle = (where, delivered, from, to, ms, startedBy) => ({ where, delivered, start: local(...from), end: local(...to), ms, startedBy });
+    const PR = { nn: '01', slug: 'a', branch: 'feat/01-a', start: local(10, 0), phases: [], steps: [] };
+    const page = openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [PR], cycles: [
+      pageCycle('spec', 'question', [9, 0], [9, 0], 20999, 'CSV <only>'),
+      pageCycle('PR 03', 'slice review', [10, 2], [10, 49], 47 * 60000 + 59999, 'build PR 03')] });
+    assert.match(page.text, /spec — plan — .*wall-clock.* spec → question 20s Dec 14 09:00 → Dec 14 09:00 · asked 'CSV &lt;only&gt;' PR 03 → slice review 47m Dec 14 10:02 → Dec 14 10:49 · asked 'build PR 03' PR 01 · a /);
+    assert.doesNotMatch(page.html, /<only>/);
+    assert.doesNotMatch(openPage({ v: 1, feature: 'feat', generated: local(12, 0), prs: [PR] }).text, /wall-clock|→ question/);
   });
 
   test('a long quote is cut at 200 characters, its whitespace collapsed', () => {

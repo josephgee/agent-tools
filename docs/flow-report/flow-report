@@ -10,6 +10,7 @@ const USAGE = 'usage: flow-report <feature-slug> [--log FILE] [--out DIR]';
 const FEATURE_STEPS = ['spec', 'plan'];
 const STEP_OPENED_BY = { 'feature-spec': 'spec', 'slice-plan': 'plan' };
 const FEATURE_STEP_SKILL = Object.fromEntries(Object.entries(STEP_OPENED_BY).map(([skill, step]) => [step, skill]));
+const FEATURE_STEP_DELIVERY = { spec: () => 'question', plan: planDelivery };
 const STEP_CLOSING_SKILLS = new Set([...Object.keys(STEP_OPENED_BY), 'slice-loop']);
 const SLASH_COMMAND = /^\/([\w:-]+)(?:\s|$)/;
 const HARNESS_TAGS = ['task-notification', 'agent-message', 'command-name', 'command-message', 'command-args', 'local-command-stdout',
@@ -36,24 +37,25 @@ function report({ feature, log, out }) {
   const events = eachCommitOnceOnItsBranch(readLog(logFile));
   const { prs, sessionsOf } = prsOf(feature, events), runsByStep = featureRunsOf(feature, runsOf(events)), featureSteps = featureStepsOf(runsByStep);
   if (!prs.length && !featureSteps.length) fail(`no events for ${feature} in the log`);
-  const { verdicts, judgeFailed, notSaved } = verdictsOf(stepSpansOf(prs, sessionsOf, featureSteps, runsByStep), events.filter(isUserPrompt), {
+  const { verdicts, judgeFailed, notSaved } = verdictsOf(stepSpansOf(prs, sessionsOf, featureSteps, runsByStep), events.filter(isTypedPrompt), {
     judge: process.env.FLOW_REPORT_JUDGE || path.join(__dirname, 'flow-judge'),
     cacheFile: path.join(path.dirname(logFile.file), 'verdicts.jsonl'),
   });
   const judgeProblem = [judgeFailed, notSaved].filter(Boolean).join('; ') || undefined;
   if (judgeProblem) console.error(`flow-report: some prompts went unjudged: ${judgeProblem}`);
   const dir = out ?? path.join(common, 'flow-log/report', feature);
-  writePage(dir, pageData(feature, featureSteps, prs, verdicts, judgeProblem));
+  const cycles = featureCyclesOf(cyclesOf(mainTurns(events).turns), prs, runsByStep);
+  writePage(dir, pageData(feature, featureSteps, prs, cycles, verdicts, judgeProblem));
   const url = `file://${dir}/index.html`;
   if (!out) spawnSync('cmux', ['browser', 'open', url], { stdio: 'ignore' });
   console.log(`flow-report: ${url}`);
 }
 
-function pageData(feature, featureSteps, prs, verdicts, judgeProblem) {
+function pageData(feature, featureSteps, prs, cycles, verdicts, judgeProblem) {
   const withVerdicts = step => ({ ...step, ...verdicts.get(step) });
   const withRoundVerdicts = step => ({ ...withVerdicts(step), ...step.rounds && { rounds: step.rounds.map(withVerdicts) } });
   return {
-    v: 1, feature, generated: new Date().toISOString(), featureSteps: featureSteps.map(withVerdicts),
+    v: 1, feature, generated: new Date().toISOString(), featureSteps: featureSteps.map(withVerdicts), cycles,
     prs: prs.map(pr => ({ ...pr, phases: pr.phases.map(withVerdicts), steps: pr.steps.map(withRoundVerdicts) })),
     ...judgeProblem && { judgeProblem },
   };
@@ -110,7 +112,8 @@ function prsOf(feature, events) {
   const prs = [...groupBy(events.filter(e => prBranch.test(e.branch)), e => e.branch)].map(([branch, prEvents]) => {
     const [, nn, slug] = prBranch.exec(branch);
     const sessions = new Set(prEvents.map(e => e.session));
-    const pr = { nn, slug, branch, start: prEvents[0].t, ...timesOf(branch, prEvents, events, sessions) };
+    const { squashAt, ...times } = timesOf(branch, prEvents, events, sessions);
+    const pr = Object.defineProperty({ nn, slug, branch, start: prEvents[0].t, ...times }, 'squashAt', { value: squashAt });
     sessionsOf.set(pr, sessions);
     return pr;
   }).sort((a, b) => Number(a.nn) - Number(b.nn));
@@ -124,7 +127,7 @@ function timesOf(branch, prEvents, events, sessions) {
   const squash = commits.find(commit => isSquash(commit, phases.at(-1)?.end));
   const pr = { branch, prEvents, events, commits, waits, turns, squash };
   if (isByHand(pr)) return { byHand: true, phases: [], steps: [] };
-  return { phases, steps: loopStepsOf(pr, phases) };
+  return { phases, steps: loopStepsOf(pr, phases), squashAt: squash && Date.parse(squash.t) };
 }
 
 function groupBy(items, keyOf) {
@@ -167,21 +170,21 @@ function subagentSpans(events, endOfEvents) {
 
 function waitsAndTurnsOf(sessionEvents, endOfEvents) {
   const waits = [], turns = [];
-  let turn = null, stop = null;
+  let turn, stop;
   const opened = opener => ({ from: Date.parse(opener.t), branch: opener.branch, session: opener.session, opener });
   for (const e of sessionEvents) {
     if (e.event === 'Stop') stop = e;
     if (e.event !== 'UserPromptSubmit') continue;
-    if (stop === null) {
+    if (stop === undefined) {
       turn ??= opened(e);
       continue;
     }
     waits.push([Date.parse(stop.t), Date.parse(e.t)]);
-    if (turn !== null) turns.push({ ...turn, to: Date.parse(stop.t), stoppedOn: stop.branch });
+    if (turn !== undefined) turns.push({ ...turn, to: Date.parse(stop.t), stop });
     turn = opened(e);
-    stop = null;
+    stop = undefined;
   }
-  if (turn !== null) turns.push({ ...turn, to: stop ? Date.parse(stop.t) : endOfEvents, stoppedOn: stop?.branch });
+  if (turn !== undefined) turns.push({ ...turn, to: stop ? Date.parse(stop.t) : endOfEvents, stop });
   return { waits, turns };
 }
 
@@ -329,26 +332,30 @@ function timedRounds({ waits, commits }, rounds) {
 }
 
 function roundsOf({ branch, commits, events, turns }, { after, before = Infinity, endsRound }) {
-  const rounds = [];
   const between = turns.filter(turn => turn.from > after && turn.from < before);
-  for (const sessionTurns of groupBy(between, turn => turn.session).values()) {
+  return spansOverTurns(between, turn => {
+    const activity = branchActivityOf(turn, branch, commits, events);
+    if (!activity.touches) return { breaks: true };
+    return { opens: isTypedPrompt(turn.opener), endsAt: endsRound(turn, activity) };
+  });
+}
+
+function spansOverTurns(turns, ruleOf) {
+  const spans = [];
+  for (const sessionTurns of groupBy(turns, turn => turn.session).values()) {
     let open = null;
-    const close = to => { rounds.push({ ...open, to }); open = null; };
+    const close = to => { spans.push({ ...open, to }); open = null; };
     for (const turn of sessionTurns) {
-      const activity = branchActivityOf(turn, branch, commits, events);
-      if (!activity.touches) {
-        if (open) close(open.to);
-        continue;
-      }
-      if (!open && isUserPrompt(turn.opener)) open = { from: turn.from, opener: turn.opener, session: turn.session };
+      const { breaks, opens, endsAt } = ruleOf(turn);
+      if (open && breaks) close(open.to);
+      if (!open && opens) open = { from: turn.from, opener: turn.opener, session: turn.session };
       if (!open) continue;
-      open.to = turn.to;
-      const endsAt = endsRound(turn, activity);
+      Object.assign(open, { to: turn.to, stop: turn.stop });
       if (endsAt !== undefined) close(endsAt);
     }
     if (open) close(open.to);
   }
-  return rounds.sort((p, q) => p.from - q.from);
+  return spans.sort((p, q) => p.from - q.from);
 }
 
 function reviewRoundEnd(turn, { committed }) {
@@ -367,7 +374,7 @@ function branchActivityOf(turn, branch, commits, events) {
   const pushedAt = branchPush && Date.parse(branchPush.e.t);
   const touchedOtherBranch = turnEvents.some(e => e.commits?.length && e.branch !== branch) || pushes.some(({ act, e }) => !pushesBranch(act, e, branch));
   const committed = commitsIn(commits, turn).length > 0;
-  const touches = committed || branchPush !== undefined || (turn.stoppedOn === branch && !touchedOtherBranch);
+  const touches = committed || branchPush !== undefined || (turn.stop?.branch === branch && !touchedOtherBranch);
   return { touches, pushedAt, committed };
 }
 
@@ -395,13 +402,17 @@ function featureStepsOf(runsByStep) {
   }));
 }
 
+function planFileOf(feature) {
+  return `slices-${feature}.md`;
+}
+
 function featureRunsOf(feature, runs) {
-  const plan = `slices-${feature}.md`;
-  const commandsNamingPlanIn = run => run.filesPerCommand.filter(files => files.includes(plan));
-  const plans = runs.filter(r => r.step === 'plan' && commandsNamingPlanIn(r).length);
-  const specsNamedBesideThePlanInOneCommand = plans.flatMap(commandsNamingPlanIn).flat().filter(file => file.startsWith('spec-'));
+  const plan = planFileOf(feature);
+  const commandsNamingPlanIn = run => run.commands.filter(({ files }) => files.includes(plan));
+  const plans = runs.filter(r => r.step === 'plan' && commandsNamingPlanIn(r).length).map(r => ({ ...r, planNamedAt: commandsNamingPlanIn(r)[0].at }));
+  const specsNamedBesideThePlanInOneCommand = plans.flatMap(commandsNamingPlanIn).flatMap(({ files }) => files).filter(file => file.startsWith('spec-'));
   const specNames = new Set([`spec-${feature}.md`, ...specsNamedBesideThePlanInOneCommand]);
-  const specs = runs.filter(r => r.step === 'spec' && r.filesPerCommand.flat().some(file => specNames.has(file)));
+  const specs = runs.filter(r => r.step === 'spec' && r.commands.some(({ files }) => files.some(file => specNames.has(file))));
   return { spec: specs, plan: plans };
 }
 
@@ -416,8 +427,8 @@ function sessionRunsOf(sessionEvents) {
   return runBoundsOf(sessionEvents).map(({ step, from, until }) => {
     const beforeClose = to => until === undefined || to < until;
     const end = turns.map(turn => turn.to).filter(to => to > from && beforeClose(to)).at(-1) ?? until ?? lastEvent;
-    const filesPerCommand = sessionEvents.filter(e => e.files && Date.parse(e.t) >= from && Date.parse(e.t) <= end).map(e => e.files);
-    return { step, session: sessionEvents[0].session, filesPerCommand, ...spanOf(from, end, waits) };
+    const commands = sessionEvents.filter(e => e.files && Date.parse(e.t) >= from && Date.parse(e.t) <= end).map(e => ({ at: Date.parse(e.t), files: e.files }));
+    return { step, session: sessionEvents[0].session, commands, ...spanOf(from, end, waits) };
   });
 }
 
@@ -453,10 +464,44 @@ function stepSpansOf(prs, sessionsOf, featureSteps, runsByStep) {
   return [...prSpans, ...runSpans];
 }
 
-function isUserPrompt({ event, agent_id, prompt }) {
+function cyclesOf(turns) {
+  return spansOverTurns(turns, turn => ({ breaks: isRequest(turn.opener), opens: isRequest(turn.opener) })).filter(cycle => cycle.stop);
+}
+
+function featureCyclesOf(cycles, prs, runsByStep) {
+  const prOn = branch => prs.find(pr => pr.branch === branch);
+  const runs = FEATURE_STEPS.flatMap(step => runsByStep[step]);
+  return cycles.flatMap(cycle => {
+    const pr = prOn(cycle.stop.branch) ?? prOn(cycle.opener.branch);
+    if (pr) return pr.byHand ? [] : [pageCycle(cycle, `PR ${pr.nn}`, prDelivery(cycle, pr))];
+    const run = runs.find(r => r.session === cycle.session && Date.parse(r.start) <= cycle.to && cycle.to <= Date.parse(r.end));
+    return run ? [pageCycle(cycle, run.step, FEATURE_STEP_DELIVERY[run.step](cycle, run))] : [];
+  });
+}
+
+function pageCycle({ from, to, opener }, where, delivered) {
+  return { where, delivered, start: new Date(from).toISOString(), end: new Date(to).toISOString(), ms: to - from, startedBy: opener.prompt };
+}
+
+function prDelivery({ to }, { phases, steps, squashAt }) {
+  const publishedAt = steps.find(s => s.step === 'publish')?.end;
+  const beforePublish = publishedAt === undefined || to < Date.parse(publishedAt);
+  if (squashAt !== undefined && to >= squashAt && beforePublish) return 'slice review';
+  return phases.filter(p => Date.parse(p.end) <= to).at(-1)?.phase === 'ACCEPT' ? 'gate' : 'question';
+}
+
+function planDelivery({ to }, { planNamedAt }) {
+  return to >= planNamedAt ? 'plan to agree' : 'question';
+}
+
+function isTypedPrompt(e) {
+  return isRequest(e) && !SLASH_COMMAND.test(e.prompt.trim());
+}
+
+function isRequest({ event, agent_id, prompt }) {
   if (event !== 'UserPromptSubmit' || agent_id !== undefined || typeof prompt !== 'string') return false;
   const text = prompt.trim(), unled = text.replace(PEER_LEAD_IN, '');
-  return text !== '' && !SLASH_COMMAND.test(text) && !HARNESS_TAGS.some(tag => unled.startsWith(`<${tag}`));
+  return text !== '' && !HARNESS_TAGS.some(tag => unled.startsWith(`<${tag}`));
 }
 
 function verdictsOf(spans, candidates, judging) {
