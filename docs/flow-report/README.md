@@ -5,7 +5,7 @@ A tool you run, not part of any skill.
 
 ## Install the hook, once
 
-A full `./install-claude.sh` installs it; so does `./install-claude.sh --flow-hook`. Directly:
+A plain `./install-claude.sh` installs it with everything else; `./install-claude.sh --hooks` installs just the hooks. Directly:
 
 ```sh
 docs/flow-report/flow-hook install

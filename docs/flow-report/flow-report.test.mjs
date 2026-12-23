@@ -2215,10 +2215,11 @@ describe('install', () => {
 describe("the repo's installer", () => {
   const INSTALLER = path.join(TOOL, '../../install-claude.sh');
   for (const { name, args, linksSkills, installsHook } of [
-    { name: 'a full install installs the flow hook', args: [], linksSkills: true, installsHook: true },
+    { name: 'with nothing selected, it installs every skill and the flow hook', args: [], linksSkills: true, installsHook: true },
+    { name: '--skills installs every skill and leaves the flow hook out', args: ['--skills'], linksSkills: true, installsHook: false },
+    { name: '--hooks alone installs only the flow hook', args: ['--hooks'], linksSkills: false, installsHook: true },
     { name: 'naming skills leaves the flow hook out', args: ['grill-me'], linksSkills: true, installsHook: false },
-    { name: 'naming skills with --flow-hook installs it', args: ['--flow-hook', 'grill-me'], linksSkills: true, installsHook: true },
-    { name: '--flow-hook alone installs only the hook', args: ['--flow-hook'], linksSkills: false, installsHook: true },
+    { name: 'naming skills with --hooks installs both', args: ['--hooks', 'grill-me'], linksSkills: true, installsHook: true },
   ]) {
     test(name, t => {
       const root = scratch(t), home = path.join(root, 'home'), skills = path.join(root, 'skills');

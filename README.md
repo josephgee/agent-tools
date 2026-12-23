@@ -101,9 +101,10 @@ into `~/.claude/skills`, so it coexists with skills already there, and never ove
 existing directory or a symlink pointing elsewhere. Re-running is safe.
 
 ```bash
-./install-claude.sh                     # link all non-legacy skills, install the flow hook
-./install-claude.sh slice-tdd design-review   # link those (+ their soft-deps)
-./install-claude.sh --flow-hook         # install just the flow hook (docs/flow-report)
+./install-claude.sh                     # everything: all non-legacy skills and the hooks
+./install-claude.sh --skills            # all non-legacy skills, no hooks
+./install-claude.sh --hooks             # the hooks only (the flow hook, docs/flow-report)
+./install-claude.sh slice-tdd design-review   # link those (+ their soft-deps), no hooks
 ./install-claude.sh --list              # list available skills
 ./install-claude.sh --dry-run slice-tdd # preview, change nothing
 ./install-claude.sh --no-deps <skill>   # link only what's named

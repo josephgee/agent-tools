@@ -14,10 +14,13 @@
 # else, is reported and skipped. Re-running is safe (idempotent).
 #
 # The flow hook (docs/flow-report/flow-hook) is part of what this repo provides: it logs
-# each Claude Code session so docs/flow-report can show where a feature's time went. A
-# full install (no skill names) installs it into ~/.claude/settings.json, merging and
-# never clobbering; naming skills installs it only with --flow-hook. It needs node, and
-# is skipped with a note when node isn't on PATH. --flow-hook alone installs just the hook.
+# each Claude Code session so docs/flow-report can show where a feature's time went. It
+# goes into ~/.claude/settings.json, merging and never clobbering. It needs node, and is
+# skipped with a note when node isn't on PATH.
+#
+# What gets installed: with no selection, everything — every non-legacy skill and the
+# hooks. Otherwise the union of what's selected: --skills (every non-legacy skill),
+# --hooks (the flow hook), and skills by name.
 #
 # --personal-md is a separate concern: it wires up personal/working-with-joe.md, a
 # personal (not repo-specific) set of instructions meant to apply wherever
@@ -33,13 +36,15 @@
 # link-everything default (and --list) but still links when named explicitly.
 #
 # Usage:
-#   ./install-claude.sh                        # link all non-legacy skills, install the flow hook
-#   ./install-claude.sh slice-tdd design-review  # link those (+ their soft-deps)
+#   ./install-claude.sh                        # everything: all non-legacy skills and the hooks
+#   ./install-claude.sh --skills               # all non-legacy skills, no hooks
+#   ./install-claude.sh --hooks                # the hooks only
+#   ./install-claude.sh slice-tdd design-review  # link those (+ their soft-deps), no hooks
+#   ./install-claude.sh --hooks slice-tdd      # link those, and install the hooks
 #   ./install-claude.sh --list                 # list available skills, then exit
 #   ./install-claude.sh --dry-run slice-tdd    # show what would happen, change nothing
 #   ./install-claude.sh --no-deps design-review   # link only what's named, skip soft-deps
 #   ./install-claude.sh --target DIR ...       # link into DIR instead of ~/.claude/skills
-#   ./install-claude.sh --flow-hook slice-tdd  # link those, and install the flow hook
 #   ./install-claude.sh --personal-md          # import personal/working-with-joe.md into
 #                                               # the global CLAUDE.md, nothing else
 #
@@ -60,6 +65,7 @@ dry_run=0
 with_deps=1
 personal_md_requested=0
 install_hook=0
+all_skills=0
 requested=()
 
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -126,11 +132,7 @@ install_flow_hook() {
     return 0
   fi
   printf '  '
-  "$flow_hook" install 2>&1 || printf '  skip  flow hook — not installed (above); fix it, then run --flow-hook\n'
-}
-
-only_extras_requested() {
-  [ "${#requested[@]}" -eq 0 ] && { [ "$personal_md_requested" -eq 1 ] || [ "$install_hook" -eq 1 ]; }
+  "$flow_hook" install 2>&1 || printf '  skip  flow hook — not installed (above); fix it, then run --hooks\n'
 }
 
 # Each requested extra, after the given separator.
@@ -147,7 +149,8 @@ while [ $# -gt 0 ]; do
     --dry-run)    dry_run=1 ;;
     --no-deps)    with_deps=0 ;;
     --personal-md) personal_md_requested=1 ;;
-    --flow-hook)  install_hook=1 ;;
+    --skills)     all_skills=1 ;;
+    --hooks)      install_hook=1 ;;
     --target)     shift; [ $# -gt 0 ] || die "--target needs a directory"; target="$1" ;;
     --target=*)   target="${1#--target=}" ;;
     -*)           die "unknown option: $1" ;;
@@ -156,21 +159,23 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-# --personal-md alone (no skill names) is a standalone action: wire up the
-# CLAUDE.md import and stop, without falling into "no names -> install everything".
-if only_extras_requested; then
+# Nothing selected → everything. --personal-md counts as a selection, so given alone it
+# only wires up the CLAUDE.md import.
+if [ "${#requested[@]}" -eq 0 ] && [ "$all_skills" -eq 0 ] && [ "$install_hook" -eq 0 ] && [ "$personal_md_requested" -eq 0 ]; then
+  all_skills=1 install_hook=1
+fi
+
+if [ "$all_skills" -eq 1 ]; then
+  [ -d "$skills_dir" ] || die "no skills/ directory at $skills_dir"
+  while IFS= read -r s; do requested+=("$s"); done < <(list_skills)
+  [ "${#requested[@]}" -gt 0 ] || die "no skills found under $skills_dir"
+fi
+
+# No skills selected: only the extras.
+if [ "${#requested[@]}" -eq 0 ]; then
   run_extras ''
   exit 0
 fi
-
-[ -d "$skills_dir" ] || die "no skills/ directory at $skills_dir"
-
-# No skills named → all of them.
-if [ "${#requested[@]}" -eq 0 ]; then
-  install_hook=1
-  while IFS= read -r s; do requested+=("$s"); done < <(list_skills)
-fi
-[ "${#requested[@]}" -gt 0 ] || die "no skills found under $skills_dir"
 
 # Resolve the full set (requested + transitive soft-deps), preserving discovery order.
 # Dedup via a space-delimited string set rather than an associative array, so this runs on
