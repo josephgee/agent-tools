@@ -25,7 +25,9 @@ it made — the oldest also the ref it was reset onto, if a `reset` sits right b
 the branch it was made on, if a branch cut followed in the same command. A Bash command also logs
 each `git push` or `gh pr create` it starts, on any line: up to 200 characters of the segment that
 starts with it, and each `spec-<name>.md` or `slices-<name>.md` it names, on any line, by file name.
-Never tool output.
+A subagent launch logs the first 1000 characters of its prompt, and a Stop the last 1000 of the
+agent's last message, from the payload or else the transcript's last 256 KB (nothing, if no
+assistant text is in them); no report reads either yet. Never tool output.
 
 ## Read a feature's report
 

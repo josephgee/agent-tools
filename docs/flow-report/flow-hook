@@ -11,6 +11,8 @@ const MATCHER_OF_EVENT = {
   PreToolUse: 'Agent|Task|Skill', PostToolUse: 'Bash', PostToolUseFailure: 'Bash',
 };
 
+const TRANSCRIPT_TAIL_BYTES = 256 * 1024;
+
 if (process.argv[2] === 'install') install();
 else {
   try { logEvent(JSON.parse(fs.readFileSync(0, 'utf8'))); } catch {}
@@ -33,11 +35,45 @@ function eventLine(payload) {
     prompt: typeof payload.prompt === 'string' ? payload.prompt.slice(0, 4000) : undefined,
     tool, command: command?.split('\n')[0].slice(0, 200), skill: input.skill,
     description: tool === 'Bash' ? undefined : input.description, subagent_type: input.subagent_type,
+    agent_prompt: typeof input.prompt === 'string' ? input.prompt.slice(0, 1000) : undefined,
+    last_message: payload.hook_event_name === 'Stop' ? lastMessageOf(payload)?.slice(-1000) : undefined,
     acts: tool === 'Bash' && command !== undefined ? actsOf(command) : undefined,
     files: tool === 'Bash' && command !== undefined ? filesOf(command) : undefined,
     failed: payload.hook_event_name === 'PostToolUseFailure' || undefined,
     commits: tool === 'Bash' && command?.includes('commit') ? latestCommitRunWithResetAndBranch(payload.cwd) : undefined,
   };
+}
+
+function lastMessageOf(payload) {
+  if (typeof payload.last_assistant_message === 'string') return payload.last_assistant_message;
+  const lines = tailOf(payload.transcript_path, TRANSCRIPT_TAIL_BYTES)?.split('\n').reverse() ?? [];
+  for (const line of lines) {
+    const text = assistantTextOf(line);
+    if (text) return text;
+  }
+  return undefined;
+}
+
+function tailOf(file, bytes) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const size = fs.fstatSync(fd).size, length = Math.min(size, bytes), tail = Buffer.alloc(length);
+    fs.readSync(fd, tail, 0, length, size - length);
+    return tail.toString('utf8');
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+function assistantTextOf(line) {
+  let entry;
+  try { entry = JSON.parse(line); } catch { return undefined; }
+  const content = entry?.type === 'assistant' ? entry.message?.content : undefined;
+  if (!Array.isArray(content)) return undefined;
+  return content.filter(part => part?.type === 'text').map(part => part.text).join('\n') || undefined;
 }
 
 function currentBranch(cwd) {

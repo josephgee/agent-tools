@@ -1872,7 +1872,9 @@ describe('the hook', () => {
       [{ hook_event_name: 'UserPromptSubmit', prompt: 'p'.repeat(4001) }, { prompt: 'p'.repeat(4000) }],
       [{ hook_event_name: 'PreToolUse', tool_name: 'Skill', tool_input: { skill: 'slice-tdd', args: 'acceptance' } }, { tool: 'Skill', skill: 'slice-tdd' }],
       [{ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { description: 'build 01', subagent_type: 'general-purpose', prompt: 'long' } },
-        { tool: 'Agent', description: 'build 01', subagent_type: 'general-purpose' }],
+        { tool: 'Agent', description: 'build 01', subagent_type: 'general-purpose', agent_prompt: 'long' }],
+      [{ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { prompt: 'q'.repeat(1000) + 'cut' } }, { tool: 'Agent', agent_prompt: 'q'.repeat(1000) }],
+      [{ hook_event_name: 'Stop', last_assistant_message: 'cut' + 'm'.repeat(1000) }, { last_message: 'm'.repeat(1000) }],
       [{ hook_event_name: 'SubagentStart', agent_id: 'a1', agent_type: 'general-purpose' }, { agent_id: 'a1', agent_type: 'general-purpose' }],
       [{ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: `ls ${'x'.repeat(300)}\nmore`, description: 'List files' }, tool_response: { stdout: 'big' } },
         { tool: 'Bash', command: `ls ${'x'.repeat(197)}` }],
@@ -1984,6 +1986,18 @@ describe('the hook', () => {
       { hook_event_name: 'Stop', source: 'resume' }])
       assert.equal(hook({ session_id: 's', cwd: dir, ...payload }).status, 0);
     assert.deepEqual(logOf(dir).map(line => [line.event, line.source]), [['SessionStart', 'resume'], ['SessionStart', 'compact'], ['Stop', undefined]]);
+  });
+
+  test("a Stop without the last message in its payload logs the transcript's last assistant text, and nothing when it can't be read", t => {
+    const root = scratch(t), dir = repo(path.join(root, 'r'), 'demo/01-x'), transcript = path.join(root, 'transcript.jsonl');
+    const said = (type, content) => JSON.stringify({ type, message: { role: type, content } });
+    fs.writeFileSync(transcript, [said('assistant', [{ type: 'text', text: 'earlier' }]), said('user', 'go'),
+      said('assistant', [{ type: 'text', text: 'Agree to the design?' }, { type: 'tool_use', name: 'Bash', input: {} }]), said('user', [{ type: 'tool_result', content: 'ok' }]), ''].join('\n'));
+    for (const transcript_path of [transcript, path.join(root, 'missing.jsonl')]) {
+      const r = hook({ hook_event_name: 'Stop', session_id: 's', cwd: dir, transcript_path });
+      assert.deepEqual([r.status, r.stdout], [0, ''], r.stderr);
+    }
+    assert.deepEqual(logOf(dir).map(line => line.last_message), ['Agree to the design?', undefined]);
   });
 
   test('a detached HEAD logs an empty branch', t => {
