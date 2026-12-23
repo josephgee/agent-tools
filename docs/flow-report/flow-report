@@ -310,7 +310,7 @@ function waitsAndTurnsOf(sessionEvents) {
       turn ??= opened(e);
       continue;
     }
-    waits.push([Date.parse(stop.t), Date.parse(e.t)]);
+    if (!isTaskNotification(e.prompt)) waits.push([Date.parse(stop.t), Date.parse(e.t)]);
     if (turn !== undefined) turns.push({ ...turn, to: Date.parse(stop.t), stop });
     turn = opened(e);
     stop = undefined;
@@ -654,9 +654,22 @@ function isTypedPrompt(e) {
 }
 
 function isRequest({ event, agent_id, prompt }) {
-  if (event !== 'UserPromptSubmit' || agent_id !== undefined || typeof prompt !== 'string') return false;
-  const text = prompt.trim(), unled = text.replace(PEER_LEAD_IN, '');
-  return text !== '' && !HARNESS_TAGS.some(tag => unled.startsWith(`<${tag}`));
+  if (event !== 'UserPromptSubmit' || agent_id !== undefined) return false;
+  const text = textOf(prompt);
+  return text !== '' && harnessTagOf(text) === undefined;
+}
+
+function isTaskNotification(prompt) {
+  return harnessTagOf(textOf(prompt)) === 'task-notification';
+}
+
+function textOf(prompt) {
+  return typeof prompt === 'string' ? prompt.trim() : '';
+}
+
+function harnessTagOf(text) {
+  const unled = text.replace(PEER_LEAD_IN, '');
+  return HARNESS_TAGS.find(tag => unled.startsWith(`<${tag}`));
 }
 
 function interventionsOf(spans, candidates, judging) {
