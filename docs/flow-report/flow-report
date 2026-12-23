@@ -166,20 +166,21 @@ function subagentSpans(events, endOfEvents) {
 
 function waitsAndTurnsOf(sessionEvents, endOfEvents) {
   const waits = [], turns = [];
-  let turn = null, stoppedAt = null;
-  for (const { event, t, branch } of sessionEvents) {
-    if (event === 'Stop') stoppedAt = Date.parse(t);
-    if (event !== 'UserPromptSubmit') continue;
-    if (stoppedAt === null) {
-      turn ??= { from: Date.parse(t), branch };
+  let turn = null, stop = null;
+  const opened = opener => ({ from: Date.parse(opener.t), branch: opener.branch, session: opener.session, opener });
+  for (const e of sessionEvents) {
+    if (e.event === 'Stop') stop = e;
+    if (e.event !== 'UserPromptSubmit') continue;
+    if (stop === null) {
+      turn ??= opened(e);
       continue;
     }
-    waits.push([stoppedAt, Date.parse(t)]);
-    if (turn !== null) turns.push({ ...turn, to: stoppedAt });
-    turn = { from: Date.parse(t), branch };
-    stoppedAt = null;
+    waits.push([Date.parse(stop.t), Date.parse(e.t)]);
+    if (turn !== null) turns.push({ ...turn, to: Date.parse(stop.t), stoppedOn: stop.branch });
+    turn = opened(e);
+    stop = null;
   }
-  if (turn !== null) turns.push({ ...turn, to: stoppedAt ?? endOfEvents });
+  if (turn !== null) turns.push({ ...turn, to: stop ? Date.parse(stop.t) : endOfEvents, stoppedOn: stop?.branch });
   return { waits, turns };
 }
 
@@ -267,6 +268,8 @@ function loopStepsOf(pr, phases) {
     const { start, end, ms, waitedMs } = spanOf(squashAt, Date.parse(publish.t), waits);
     const less = reviewFixes ?? { ms: 0, waitedMs: 0 };
     steps.push({ step: 'publish', start, end, ms: ms - less.ms, waitedMs: waitedMs - less.waitedMs });
+    const afterPublish = afterPublishStepOf(pr, publish);
+    if (afterPublish) steps.push(afterPublish);
   }
   return steps;
 }
@@ -278,23 +281,81 @@ function publishOf({ branch, squash, events }) {
     const head = /--head\s+(\S+)/.exec(act)?.[1];
     return head === undefined ? e.branch === branch : head === branch;
   };
-  const pushes = (act, e) => {
-    const words = /^git\b.*?\bpush\b(.*)$/.exec(act)?.[1].split(/\s+/).filter(w => w && !w.startsWith('-') && !/[<>&]/.test(w));
-    if (!words) return false;
-    const refspecs = words.slice(1);
-    return refspecs.length === 0 ? e.branch === branch : refspecs.includes(branch);
-  };
-  return after.find(e => e.acts.some(act => opensPr(act, e))) ?? after.find(e => e.acts.some(act => pushes(act, e)));
+  return after.find(e => e.acts.some(act => opensPr(act, e))) ?? after.find(e => e.acts.some(act => pushesBranch(act, e, branch)));
+}
+
+function pushesBranch(act, e, branch) {
+  const refspecs = refspecsPushed(act);
+  if (refspecs === undefined) return false;
+  return refspecs.length === 0 ? e.branch === branch : refspecs.includes(branch);
+}
+
+function isPush(act) {
+  return refspecsPushed(act) !== undefined;
+}
+
+function refspecsPushed(act) {
+  const words = /^git\b.*?\bpush\b(.*)$/.exec(act)?.[1].split(/\s+/).filter(w => w && !w.startsWith('-') && !/[<>&]/.test(w));
+  return words?.slice(1);
 }
 
 function reviewRoundsOf({ branch, squash, commits, turns }, publish) {
   const approval = publish
     ? turns.filter(({ from }) => from <= Date.parse(publish.t)).at(-1)
     : turns.filter(turn => turn.branch === branch).at(-1);
-  const commitsIn = ({ from, to }) => commits.some(({ t }) => Date.parse(t) > from && Date.parse(t) <= to);
   const beforeApproval = turn => !approval || turn.from < approval.from;
-  return turns.filter(turn => turn.from > Date.parse(squash.t) && beforeApproval(turn) && commitsIn(turn))
+  return turns.filter(turn => turn.from > Date.parse(squash.t) && beforeApproval(turn) && commitsIn(commits, turn).length)
     .sort((p, q) => p.from - q.from);
+}
+
+function afterPublishStepOf(pr, publish) {
+  const rounds = afterPublishRoundsOf(pr, publish).map(({ from, to, opener, session }) => Object.defineProperty(
+    { ...spanOf(from, to, pr.waits), commits: commitsIn(pr.commits, { from, to }).length, startedBy: opener.prompt, session },
+    'opener', { value: opener }));
+  if (!rounds.length) return undefined;
+  const sum = key => rounds.reduce((total, round) => total + round[key], 0);
+  return { step: 'after publish', start: rounds[0].start, end: rounds.at(-1).end, ms: sum('ms'), waitedMs: sum('waitedMs'), commits: sum('commits'), rounds };
+}
+
+function afterPublishRoundsOf({ branch, commits, events, turns }, publish) {
+  const rounds = [];
+  const after = turns.filter(turn => turn.from > Date.parse(publish.t));
+  for (const sessionTurns of groupBy(after, turn => turn.session).values()) {
+    let open = null;
+    const close = to => { rounds.push({ ...open, to }); open = null; };
+    for (const turn of sessionTurns) {
+      const { touches, pushedAt } = branchActivityOf(turn, branch, commits, events);
+      if (!touches) {
+        if (open) close(open.to);
+        continue;
+      }
+      if (!open && isUserPrompt(turn.opener)) open = { from: turn.from, opener: turn.opener, session: turn.session };
+      if (!open) continue;
+      open.to = turn.to;
+      if (pushedAt !== undefined) close(pushedAt);
+    }
+    if (open) close(open.to);
+  }
+  return rounds.sort((p, q) => p.from - q.from);
+}
+
+function branchActivityOf(turn, branch, commits, events) {
+  const inTurn = e => e.session === turn.session && Date.parse(e.t) > turn.from && Date.parse(e.t) <= turn.to;
+  const turnEvents = events.filter(inTurn);
+  const pushes = turnEvents.flatMap(e => (e.acts ?? []).filter(isPush).map(act => ({ act, e })));
+  const branchPush = pushes.find(({ act, e }) => !isForced(act) && pushesBranch(act, e, branch));
+  const pushedAt = branchPush && Date.parse(branchPush.e.t);
+  const touchedOtherBranch = turnEvents.some(e => e.commits?.length && e.branch !== branch) || pushes.some(({ act, e }) => !pushesBranch(act, e, branch));
+  const touches = commitsIn(commits, turn).length > 0 || branchPush !== undefined || (turn.stoppedOn === branch && !touchedOtherBranch);
+  return { touches, pushedAt };
+}
+
+function isForced(act) {
+  return /\s(-f|--force\S*)(?=\s|$)/.test(act);
+}
+
+function commitsIn(commits, { from, to }) {
+  return commits.filter(({ t }) => Date.parse(t) > from && Date.parse(t) <= to);
 }
 
 function rankOf(subject) {
@@ -361,9 +422,11 @@ function flowSkillOf({ agent_id, tool, skill, event, prompt }) {
 
 function stepSpansOf(prs, sessionsOf, featureSteps, runsByStep) {
   const stepSpan = (target, label, sessions, { start, end }) => ({ target, label, sessions, from: Date.parse(start), to: Date.parse(end) });
+  const loopSpans = (step, label, sessions) => !Array.isArray(step.rounds) ? [stepSpan(step, label, sessions, step)]
+    : step.rounds.map(round => ({ ...stepSpan(step, label, new Set([round.session]), round), opener: round.opener }));
   const prSpans = prs.flatMap(pr => [
     ...pr.phases.map(phase => stepSpan(phase, `slice-tdd · ${phase.phase}`, sessionsOf.get(pr), phase)),
-    ...pr.steps.map(step => stepSpan(step, `slice-loop · ${step.step}`, sessionsOf.get(pr), step))]);
+    ...pr.steps.flatMap(step => loopSpans(step, `slice-loop · ${step.step}`, sessionsOf.get(pr)))]);
   const runSpans = featureSteps.flatMap(step =>
     runsByStep[step.step].map(run => stepSpan(step, FEATURE_STEP_SKILL[step.step], new Set([run.session]), run)));
   return [...prSpans, ...runSpans];
@@ -403,8 +466,10 @@ function previousInSession(prompts) {
 
 function placePrompts(spans, candidates) {
   const width = span => span.to - span.from;
+  const openers = new Set(spans.map(span => span.opener));
   return candidates.flatMap(prompt => {
     const at = Date.parse(prompt.t);
+    if (openers.has(prompt)) return [];
     const holding = spans.filter(span => span.sessions.has(prompt.session) && span.from <= at && at < span.to);
     const smallest = holding.sort((a, b) => width(a) - width(b))[0];
     return smallest ? [{ prompt, span: smallest }] : [];

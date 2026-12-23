@@ -18,8 +18,8 @@ table{width:100%;border-collapse:collapse;font-size:13px}
 td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
 td.time,td.commits{text-align:right;font-variant-numeric:tabular-nums}
 td.time{width:6em}
-td.commits{width:7em}
-tr.phase td:first-child{padding-left:24px}
+td.commits{width:11em}
+tr.phase td:first-child,tr.round td:first-child{padding-left:24px}
 tr.interventions td{padding-left:24px;color:var(--muted);font-size:12px}
 tr.phase+tr.interventions td{padding-left:40px}
 .problem{border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:var(--panel)}
@@ -36,7 +36,7 @@ const pad = n => String(n).padStart(2, '0');
 const local = iso => { const d = new Date(iso); return `${d.toDateString().slice(4, 10)} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
 const FEATURE_STEPS = ['spec', 'plan'];
-const STEPS = ['build', 'boundary', 'review fixes', 'publish'];
+const STEPS = ['build', 'boundary', 'review fixes', 'publish', 'after publish'];
 const range = s => `${esc(local(s.start))} → ${esc(local(s.end))}${s.waitedMs > 0 ? ` · ${minutes(s.waitedMs)} waiting on you` : ''}`;
 const row = (name, time, count, meta, kind) => `<tr class="${kind}"><td>${esc(name)}</td><td class="time">${time}</td><td class="commits">${count}</td><td class="meta">${meta}</td></tr>`;
 const KINDS = [['correction', 'corrections'], ['retry', 'retries'], ['rework', 'rework']];
@@ -52,7 +52,11 @@ const interventionRows = s => {
   return lines.length ? `<tr class="interventions"><td colspan="4">${lines.map(line => `<div>${line}</div>`).join('')}</td></tr>` : '';
 };
 const phaseRow = p => row(p.phase, minutes(p.ms), count(p.commits, 'commit', 'commits'), range(p), 'phase') + interventionRows(p);
-const stepRow = (name, s) => s ? row(name, minutes(s.ms), s.rounds ? count(s.rounds, 'round', 'rounds') : '', range(s), 'step') + interventionRows(s) : row(name, '—', '', '', 'step');
+const roundCount = s => Array.isArray(s.rounds) ? s.rounds.length : s.rounds;
+const stepCount = s => [roundCount(s) ? count(roundCount(s), 'round', 'rounds') : '', s.commits !== undefined ? count(s.commits, 'commit', 'commits') : ''].filter(Boolean).join(' · ');
+const roundRow = (r, i) => row(`round ${i + 1}`, minutes(r.ms), count(r.commits, 'commit', 'commits'), `${range(r)} · started by ${quote(r.startedBy)}`, 'round');
+const roundRows = s => Array.isArray(s.rounds) ? s.rounds.map(roundRow).join('') : '';
+const stepRow = (name, s) => s ? row(name, minutes(s.ms), stepCount(s), range(s), 'step') + roundRows(s) + interventionRows(s) : row(name, '—', '', '', 'step');
 const stepRows = pr => STEPS.map(name => stepRow(name, pr.steps?.find(s => s.step === name)) + (name === 'build' ? pr.phases.map(phaseRow).join('') : '')).join('');
 
 const data = window.REPORT_DATA;
