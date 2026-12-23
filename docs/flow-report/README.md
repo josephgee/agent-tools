@@ -1,6 +1,6 @@
 # flow-report
 
-How long each slice-loop step and slice-tdd phase took on a finished feature, and how many commits each phase made, from a log Claude Code's hooks keep.
+How long a finished feature's spec and plan took, and each slice-loop step and slice-tdd phase, and how many commits each phase made, from a log Claude Code's hooks keep.
 A tool you run, not part of any skill.
 
 ## Install the hook, once
@@ -23,7 +23,8 @@ a trimmed prompt or command's first line, and for a Bash command mentioning `com
 subject of each commit it made — the oldest also the ref it was reset onto, if a `reset` sits right
 beneath them, and each the branch it was made on, if a branch cut followed in the same command. A
 Bash command also logs each `git push` or `gh pr create` it starts, on any line: up to 200
-characters of the segment that starts with it. Never tool output.
+characters of the segment that starts with it, and each `spec-<name>.md` or `slices-<name>.md` it
+names, on any line, by file name. Never tool output.
 
 ## Read a feature's report
 
@@ -57,6 +58,20 @@ time, less waits on you:
 - **publish** — the squash to the first `gh pr create` after it naming the branch (`--head`, or none
   from the branch itself), else such a `git push`; its time and its waits leave out review fixes'.
 
+Before the PRs, the page shows the feature's **spec** and **plan** steps, with the same running
+time less waits on you. A step opens when the main session invokes feature-spec or slice-plan — a
+typed `/feature-spec`, or a Skill call — and closes at that session's last turn end before its next
+such invocation (slice-loop's too), or its last turn end. Invoking the open step again changes
+nothing. A plan step is the feature's when a Bash command in it names `slices-<feature>.md`; a spec
+step, when one in it names `spec-<feature>.md`, or a spec one Bash command in the feature's plan
+step names beside `slices-<feature>.md`. Several sessions' steps sum. Known limits:
+
+- a spec of another name is tied only by that shared Bash command — slice-plan's edit of the plan's
+  Status isn't logged;
+- a step resumed under a new session id with no fresh invocation adds nothing;
+- a plan session that cuts `<feature>/01-…` without invoking slice-loop overlaps PR 01's build;
+- logs from before the hook recorded file names show spec and plan as `—`.
+
 A step that never happened shows as `—`. A PR is **by hand** — no figures — when it used the
 navigator skill, or when it has no slice-tdd commit or skill call and its first commit came in the
 turn that squashed it. Logs written before the hook recorded resets and pushes read boundary, review
@@ -72,3 +87,7 @@ change. HAND BACK is slice-tdd's SHIP step.
 throwaway repos and HOMEs. `fixtures/flow-view-pr-link.events.jsonl` is a real feature's log,
 trimmed to each PR's first event, its commits, pushes and PR openings, and its sessions' Stops,
 prompts (without their text) and subagent starts and stops.
+`fixtures/flow-observability-spec-plan.events.jsonl` is the spec and plan session of this repo's
+flow-observability feature, up to its `/slice-loop`: Stops, prompts (keeping only the slash
+command), subagent starts and stops, a subagent's Skill call, and the Bash lines naming its spec or plan file (file names
+only).

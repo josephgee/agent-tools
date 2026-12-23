@@ -33,6 +33,7 @@ function eventLine(payload) {
     tool, command: command?.split('\n')[0].slice(0, 200), skill: input.skill,
     description: tool === 'Bash' ? undefined : input.description, subagent_type: input.subagent_type,
     acts: tool === 'Bash' && command !== undefined ? actsOf(command) : undefined,
+    files: tool === 'Bash' && command !== undefined ? filesOf(command) : undefined,
     failed: payload.hook_event_name === 'PostToolUseFailure' || undefined,
     commits: tool === 'Bash' && command?.includes('commit') ? latestCommitRunWithResetAndBranch(payload.cwd) : undefined,
   };
@@ -40,6 +41,11 @@ function eventLine(payload) {
 
 function currentBranch(cwd) {
   try { return git(cwd, 'symbolic-ref', '--short', '-q', 'HEAD'); } catch { return ''; }
+}
+
+function filesOf(command) {
+  const files = new Set([...command.matchAll(/(?:^|[\s"'\/=])((?:spec|slices)-[\w.-]+?\.md)\b/g)].map(match => match[1]));
+  return files.size ? [...files] : undefined;
 }
 
 function actsOf(command) {
