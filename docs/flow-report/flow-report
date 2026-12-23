@@ -1,0 +1,121 @@
+#!/usr/bin/env node
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync, spawnSync } = require('node:child_process');
+
+const USAGE = 'usage: flow-report <feature-slug> [--log FILE] [--out DIR]';
+
+const PHASE_END_SUBJECTS = [
+  ['ACCEPT', /^acceptance tests for /],
+  ['DESIGN', /^design for /],
+  ['MAKE ROOM', /^(make room|no room)\b|^pin .* before /],
+  ['RED', /^red for /],
+  ['GREEN', /^(green|amend)\b/],
+  ['IMPLEMENT', /^implement\b/],
+  ['TIDY', /^(tidy|drop change-only)\b/],
+  ['REVIEW', /^(start review|review|lint fix)\b/],
+  ['HAND BACK', /^(ship|hand back)\b/],
+];
+
+function report({ feature, log, out }) {
+  const common = !log || !out ? gitCommonDir() : null;
+  const events = withoutRecordedAgain(readLog(logToRead(log, common)));
+  const prs = prsOf(feature, events);
+  if (!prs.length) fail(`no events for ${feature} in the log`);
+  const dir = out ?? path.join(common, 'flow-log/report', feature);
+  writePage(dir, { v: 1, feature, generated: new Date().toISOString(), prs });
+  const url = `file://${dir}/index.html`;
+  if (!out) spawnSync('cmux', ['browser', 'open', url], { stdio: 'ignore' });
+  console.log(`flow-report: ${url}`);
+}
+
+function parseArgs(args) {
+  const opts = {}, features = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--log' || args[i] === '--out') {
+      if (args[i + 1] === undefined) fail(USAGE);
+      opts[args[i].slice(2)] = path.resolve(args[++i]);
+    } else if (args[i].startsWith('-')) fail(USAGE);
+    else features.push(args[i]);
+  }
+  if (features.length !== 1) fail(USAGE);
+  return { feature: features[0], ...opts };
+}
+
+function gitCommonDir() {
+  try {
+    return execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    fail('not in a git repo: run it from the repo, or pass both --log and --out');
+  }
+}
+
+function logToRead(log, common) {
+  if (log) return { file: log, missing: `no log at ${log}` };
+  const file = path.join(common, 'flow-log/events.jsonl');
+  return { file, missing: `no flow log at ${file}: install the hook with \`flow-hook install\`` };
+}
+
+function readLog({ file, missing }) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { fail(missing); }
+  return text.split('\n').filter(Boolean).map(line => JSON.parse(line)).sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
+}
+
+function withoutRecordedAgain(events) {
+  const recorded = new Set();
+  return events.map(event => {
+    const commits = (event.commits ?? []).filter(({ sha }) => !recorded.has(sha));
+    for (const { sha } of commits) recorded.add(sha);
+    return { ...event, commits };
+  });
+}
+
+function prsOf(feature, events) {
+  const prBranch = new RegExp(`^${feature.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(\\d+)-(.+)$`);
+  const eventsOf = new Map();
+  for (const e of events) if (prBranch.test(e.branch)) eventsOf.set(e.branch, [...eventsOf.get(e.branch) ?? [], e]);
+  return [...eventsOf].map(([branch, prEvents]) => {
+    const [, nn, slug] = prBranch.exec(branch);
+    return { nn, slug, branch, start: prEvents[0].t, phases: phasesOf(prEvents) };
+  }).sort((a, b) => Number(a.nn) - Number(b.nn));
+}
+
+function phasesOf(prEvents) {
+  const ends = [];
+  let furthest = -1;
+  for (const { t, commits } of prEvents) {
+    for (const { subject } of commits) {
+      const rank = rankOf(subject);
+      if (rank < 0 || rank < furthest) continue;
+      furthest = rank;
+      ends[rank] = t;
+    }
+  }
+  const reached = PHASE_END_SUBJECTS.map(([phase], rank) => ({ phase, end: ends[rank] })).filter(({ end }) => end !== undefined);
+  let from = prEvents[0].t;
+  return reached.map(({ phase, end }) => {
+    const start = from;
+    from = end;
+    return { phase, start, end, ms: Date.parse(end) - Date.parse(start) };
+  });
+}
+
+function rankOf(subject) {
+  const what = /^slice-tdd: (.*)$/.exec(subject)?.[1];
+  return what === undefined ? -1 : PHASE_END_SUBJECTS.findIndex(([, marks]) => marks.test(what));
+}
+
+function writePage(dir, data) {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(path.join(__dirname, 'flow-report.html'), path.join(dir, 'index.html'));
+  fs.writeFileSync(path.join(dir, 'data.js'), `window.REPORT_DATA=${JSON.stringify(data)};\n`);
+}
+
+function fail(message) {
+  console.error(`flow-report: ${message}`);
+  process.exit(1);
+}
+
+report(parseArgs(process.argv.slice(2)));
