@@ -47,7 +47,10 @@ already passed moves no phase's end. Beside the time is the phase's commit count
 recorded after the phase before it ended, up to and including its own last one, so a commit that
 sets no phase counts in the next phase to end, and one after the last phase counts nowhere. A phase's time leaves out the time the agent waited on you: from a
 session's last Stop to your next prompt, less any time a subagent or another session's turn on the
-branch was still working. The page notes that wait beside the phase's range.
+branch was still working. A Stop followed by a notification from background work the agent started
+(a background command, a Monitor) is no wait, even if that Stop asked you something: the gap up to
+the notification is the agent's time. The page notes that wait
+beside the phase's range.
 
 Each PR also lists slice-loop's steps, slice-tdd's phases inside the first, each with its running
 time, less waits on you:

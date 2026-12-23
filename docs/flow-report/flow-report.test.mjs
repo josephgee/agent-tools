@@ -109,6 +109,7 @@ const builtThroughSquash = (branch, times) => [...times.slice(0, -1).map(([when,
 
 describe('the report', () => {
   const FEAT_A = 'feat/01-a';
+  const NOTIFIED = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>';
   test('the report for flow-view-pr-link lists its PRs in order, each with its slice-tdd phases in order and their elapsed times', t => {
     const { out } = reportOnFixture(t);
     const data = readData(out);
@@ -166,9 +167,36 @@ describe('the report', () => {
     assert.match(openPage(data).text, /DESIGN 35m .* · 15h00m waiting on you TIDY 25m /);
   });
 
+  const MONITOR_EVENT = '<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor "suite finished" fired</summary>\n<event>PASS</event>\n</task-notification>';
+  const BACKGROUND_RUN = [prompted('10:00', FEAT_A), stopped('10:05', FEAT_A), said('10:20', FEAT_A, NOTIFIED)];
+
+  test('the time the agent stopped while its background command ran shows in the phase on the page', t => {
+    const data = reportFor(t, [...BACKGROUND_RUN, committed('10:25', FEAT_A, 'acceptance tests for a')]);
+    assert.match(openPage(data).text, /ACCEPT 25m /);
+  });
+
   test('waits on you are taken out of the phase they fall in', async t => {
     const stillWorking = (when, session) => ranBash(when, FEAT_A, 'node --test', { session });
     const rows = [
+      ['the agent stopped while its background command ran: not a wait', [...BACKGROUND_RUN, committed('10:25', FEAT_A, 'acceptance tests for a')],
+        [['ACCEPT', 25]]],
+      ['the agent stopped while its Monitor watched: not a wait', [
+        prompted('10:00', FEAT_A), stopped('10:05', FEAT_A), said('10:20', FEAT_A, MONITOR_EVENT), committed('10:25', FEAT_A, 'acceptance tests for a')],
+        [['ACCEPT', 25]]],
+      ['once the background work reported back, the next Stop waits on you', [
+        ...BACKGROUND_RUN, stopped('10:25', FEAT_A), prompted('10:35', FEAT_A), committed('10:40', FEAT_A, 'acceptance tests for a')],
+        [['ACCEPT', 30]]],
+      ['a Stop with no background work waits on you', [
+        prompted('10:00', FEAT_A), stopped('10:05', FEAT_A), prompted('10:15', FEAT_A), committed('10:20', FEAT_A, 'acceptance tests for a')],
+        [['ACCEPT', 10]]],
+      ['you answered before the background work reported back: your wait is taken out, not the agent\'s run after it', [
+        prompted('10:00', FEAT_A), stopped('10:05', FEAT_A), prompted('10:10', FEAT_A), stopped('10:12', FEAT_A), said('10:20', FEAT_A, NOTIFIED),
+        committed('10:25', FEAT_A, 'acceptance tests for a')],
+        [['ACCEPT', 20]]],
+      ['a Stop that asked you something, with the background work reporting back before you answered: the gap to the report is the agent\'s', [
+        prompted('10:00', FEAT_A), stoppedSaying('10:05', FEAT_A, 'Keep the timezone column?'), said('10:20', FEAT_A, NOTIFIED), stopped('10:22', FEAT_A),
+        prompted('10:30', FEAT_A), committed('10:35', FEAT_A, 'acceptance tests for a')],
+        [['ACCEPT', 27]]],
       ['a wait while a subagent is still working is taken out only after it stops', [
         prompted('10:00', FEAT_A), ...subagent('10:05', '10:20', FEAT_A), stopped('10:06', FEAT_A), prompted('10:30', FEAT_A), committed('10:40', FEAT_A, 'design for a')],
         [['DESIGN', 30]]],
@@ -559,7 +587,7 @@ describe('the report', () => {
         said('13:00', A, SEND_BACK), plainCommit('13:10', A, 'one'), stopped('13:15', A)],
         [[SEND_BACK, 15, 1]]],
       ['a harness message opens no round', [...DEMO_PUBLISHED,
-        said('13:00', A, '<task-notification>\n<status>completed</status>\n</task-notification>'), plainCommit('13:10', A, 'fix'), pushed('13:15', A), stopped('13:16', A)],
+        said('13:00', A, NOTIFIED), plainCommit('13:10', A, 'fix'), pushed('13:15', A), stopped('13:16', A)],
         undefined],
     ];
     for (const [what, events, rounds, nn = '01'] of rows)
@@ -625,7 +653,7 @@ describe('the report', () => {
         [[WHY, 5, 0]]],
       ['approved without a send-back → absent', DEMO_PUBLISHED, undefined],
       ['a task-notification at the review stop opens no round', [...DEMO_BUILD,
-        said('12:05', A, '<task-notification>\n<status>completed</status>\n</task-notification>'), plainCommit('12:06', A, 'X works, fixed.'), stopped('12:07', A),
+        said('12:05', A, NOTIFIED), plainCommit('12:06', A, 'X works, fixed.'), stopped('12:07', A),
         ...approved('12:20', '12:22', '12:23')],
         undefined],
     ];
@@ -762,7 +790,6 @@ describe('the report', () => {
   const DONE_MSG = 'Published: the PR is open.';
   const LABELS = { [SLICE_MSG]: 'slice review', [GATE_MSG]: 'gate', [QUESTION_MSG]: 'question', [PLAN_MSG]: 'plan to agree', [DONE_MSG]: 'other' };
   const labellingJudge = (dir, more = {}, options) => workingJudge(dir, { ...LABELS, ...more }, options);
-  const NOTIFIED = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>';
   const PEER_DONE = 'Another Claude session sent a message:\n<agent-message from="fork">done</agent-message>';
   const DEMO_C = 'demo/03-c';
 
@@ -907,7 +934,7 @@ ${ANSWER_BY_KINDS}`);
 
   test("a message that isn't the user's is never judged", async t => {
     const rows = [
-      ['a task notification', said('10:35', DEMO, '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>'), false],
+      ['a task notification', said('10:35', DEMO, NOTIFIED), false],
       ['a peer message', said('10:35', DEMO, '<agent-message from="fork">done</agent-message>'), false],
       ['a peer message under its lead-in line', said('10:35', DEMO, 'Another Claude session sent a message:\n<agent-message from="fork">done</agent-message>'), false],
       ['a harness tag after leading whitespace', said('10:35', DEMO, '  \n<system-reminder>x</system-reminder>'), false],
