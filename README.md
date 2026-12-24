@@ -63,6 +63,10 @@ diagrams how a feature moves through `feature-spec`, `slice-plan`, `slice-loop` 
   while they write their own feedback. Never posts.
 - **[skill-review](skills/skill-review/SKILL.md)** — Reviews agent skills for effectiveness,
   structure, and context management.
+- **[flow-retro](skills/flow-retro/SKILL.md)** ([setup guide](skills/flow-retro/README.md)) — Reads a
+  repo's past Claude Code sessions to find why slices needed more than one attempt, keeps a lasting
+  record outside the repo, and suggests at most one change to the flow. Bundles a script that lists
+  what you said (`scripts/census.mjs`).
 - **[list-tools](skills/list-tools/SKILL.md)** — Lists the tools currently available to the
   agent as a compact table grouped by source (builtin, extension, MCP, custom).
 - **[list-skills](skills/list-skills/SKILL.md)** — Lists the skills currently available to the
