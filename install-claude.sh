@@ -13,15 +13,8 @@
 # It never clobbers: an existing real directory, or a symlink pointing somewhere
 # else, is reported and skipped. Re-running is safe (idempotent).
 #
-# The flow hook (docs/flow-report/flow-hook) is part of what this repo provides: it logs
-# each Claude Code session so docs/flow-report can show where a feature's time went. It
-# goes into ~/.claude/settings.json, merging and never clobbering. It needs git and node 18
-# or later that runs from PATH; without them it is skipped with the reason. Without the
-# claude CLI it installs, with a note that flow-report will leave prompts unjudged.
-#
-# What gets installed: with no selection, everything — every non-legacy skill and the
-# hooks. Otherwise the union of what's selected: --skills (every non-legacy skill),
-# --hooks (the flow hook), and skills by name.
+# What gets installed: with no selection, every non-legacy skill. Otherwise what's
+# selected: skills by name, or --skills for all of them (needed beside --personal-md).
 #
 # --personal-md is a separate concern: it wires up personal/working-with-joe.md, a
 # personal (not repo-specific) set of instructions meant to apply wherever
@@ -37,11 +30,9 @@
 # link-everything default (and --list) but still links when named explicitly.
 #
 # Usage:
-#   ./install-claude.sh                        # everything: all non-legacy skills and the hooks
-#   ./install-claude.sh --skills               # all non-legacy skills, no hooks
-#   ./install-claude.sh --hooks                # the hooks only
-#   ./install-claude.sh slice-tdd design-review  # link those (+ their soft-deps), no hooks
-#   ./install-claude.sh --hooks slice-tdd      # link those, and install the hooks
+#   ./install-claude.sh                        # all non-legacy skills
+#   ./install-claude.sh --skills --personal-md # all non-legacy skills, and the CLAUDE.md import
+#   ./install-claude.sh slice-tdd design-review  # link those (+ their soft-deps)
 #   ./install-claude.sh --list                 # list available skills, then exit
 #   ./install-claude.sh --dry-run slice-tdd    # show what would happen, change nothing
 #   ./install-claude.sh --no-deps design-review   # link only what's named, skip soft-deps
@@ -59,13 +50,11 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 skills_dir="$repo_root/skills"
 personal_md="$repo_root/personal/working-with-joe.md"
-flow_hook="$repo_root/docs/flow-report/flow-hook"
 target="${CLAUDE_SKILLS_DIR:-$HOME/.claude/skills}"
 global_md="${CLAUDE_GLOBAL_MD:-$HOME/.claude/CLAUDE.md}"
 dry_run=0
 with_deps=1
 personal_md_requested=0
-install_hook=0
 all_skills=0
 requested=()
 
@@ -123,39 +112,8 @@ link_personal_md() {
   printf '  linked working-with-joe.md -> %s\n' "$global_md"
 }
 
-install_flow_hook() {
-  if [ "$dry_run" -eq 1 ]; then
-    printf '  would install the flow hook (%s install)\n' "$flow_hook"
-    return 0
-  fi
-  local problem
-  problem="$(flow_hook_problem)"
-  if [ -n "$problem" ]; then
-    printf '  skip  flow hook — %s\n' "$problem"
-    return 0
-  fi
-  printf '  '
-  "$flow_hook" install 2>&1 || printf '  skip  flow hook — not installed (above); fix it, then run --hooks\n'
-  command -v claude >/dev/null 2>&1 ||
-    printf '  note  claude CLI not found on PATH — flow-report will leave interventions and cycles unjudged\n'
-}
-
-# Why the flow hook can't run here, or nothing. The hook and the report run on whichever
-# node is first on PATH, so a node that fails to start (a version-manager shim with no
-# version set, say) is caught here, with its own error, rather than on every hook event.
-flow_hook_problem() {
-  command -v git >/dev/null 2>&1 || { echo 'git not found on PATH'; return; }
-  command -v node >/dev/null 2>&1 || { echo 'node not found on PATH'; return; }
-  local out rc=0
-  out="$(node -e 'process.exit(Number(process.versions.node.split(".")[0]) < 18 ? 3 : 0)' 2>&1)" || rc=$?
-  if [ "$rc" -eq 3 ]; then echo "node $(node --version 2>/dev/null) is older than 18"
-  elif [ "$rc" -ne 0 ]; then echo "node on PATH ($(command -v node)) does not run: $(printf '%s' "$out" | head -n 1)"
-  fi
-}
-
 # Each requested extra, after the given separator.
 run_extras() {
-  if [ "$install_hook" -eq 1 ]; then printf '%s' "$1"; install_flow_hook; fi
   if [ "$personal_md_requested" -eq 1 ]; then printf '%s' "$1"; link_personal_md; fi
 }
 
@@ -168,7 +126,6 @@ while [ $# -gt 0 ]; do
     --no-deps)    with_deps=0 ;;
     --personal-md) personal_md_requested=1 ;;
     --skills)     all_skills=1 ;;
-    --hooks)      install_hook=1 ;;
     --target)     shift; [ $# -gt 0 ] || die "--target needs a directory"; target="$1" ;;
     --target=*)   target="${1#--target=}" ;;
     -*)           die "unknown option: $1" ;;
@@ -177,10 +134,10 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-# Nothing selected → everything. --personal-md counts as a selection, so given alone it
+# Nothing selected → every skill. --personal-md counts as a selection, so given alone it
 # only wires up the CLAUDE.md import.
-if [ "${#requested[@]}" -eq 0 ] && [ "$all_skills" -eq 0 ] && [ "$install_hook" -eq 0 ] && [ "$personal_md_requested" -eq 0 ]; then
-  all_skills=1 install_hook=1
+if [ "${#requested[@]}" -eq 0 ] && [ "$all_skills" -eq 0 ] && [ "$personal_md_requested" -eq 0 ]; then
+  all_skills=1
 fi
 
 if [ "$all_skills" -eq 1 ]; then

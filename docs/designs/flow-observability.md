@@ -2,6 +2,10 @@
 
 - **Kind**: feature
 - **Status**: delivered 2026-12-23 — #14–#19, #21–#28, #30–#32 (stack #33). Acceptance criteria are as the plan left them, with amendments marked in place.
+- **Retired**: 2026-12-24. The hook, `flow-report` and `docs/flow-report/` were removed; the last
+  version is at `158f45d`. Timings didn't show what to change: over 52 slices, what cost attempts was
+  corrections, and the hook logged neither answers to the agent's questions nor why work came back.
+  The `flow-retro` skill reads both from session transcripts, with nothing to install.
 - **Sources**: conversation; `docs/workflow.md`; `docs/flow-view/README.md`; `skills/slice-loop/ledger-format.md`
 
 ## Problem

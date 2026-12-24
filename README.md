@@ -105,19 +105,13 @@ into `~/.claude/skills`, so it coexists with skills already there, and never ove
 existing directory or a symlink pointing elsewhere. Re-running is safe.
 
 ```bash
-./install-claude.sh                     # everything: all non-legacy skills and the hooks
-./install-claude.sh --skills            # all non-legacy skills, no hooks
-./install-claude.sh --hooks             # the hooks only (the flow hook, docs/flow-report)
-./install-claude.sh slice-tdd design-review   # link those (+ their soft-deps), no hooks
+./install-claude.sh                     # all non-legacy skills
+./install-claude.sh slice-tdd design-review   # link those (+ their soft-deps)
 ./install-claude.sh --list              # list available skills
 ./install-claude.sh --dry-run slice-tdd # preview, change nothing
 ./install-claude.sh --no-deps <skill>   # link only what's named
 ./install-claude.sh --target .claude/skills slice-tdd   # project-scoped install
 ```
-
-The hooks need git and node 18 or later on PATH; the installer checks, and skips them with the
-reason if either is missing or node won't start. `flow-report` also uses the `claude` CLI to label
-prompts; without it they read as unjudged.
 
 Prefer the manual `ln -s` recipes below if you're on another harness, or want to see exactly
 what gets linked.

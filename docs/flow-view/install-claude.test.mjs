@@ -26,10 +26,10 @@ const isLegacy = name => /^\s*legacy:\s*"?true"?\s*$/m.test(fs.readFileSync(path
 const everySkill = () => fs.readdirSync(SKILLS).filter(name => fs.existsSync(path.join(SKILLS, name, 'SKILL.md'))).sort();
 const linksTo = names => Object.fromEntries(names.map(name => [name, fs.realpathSync(path.join(SKILLS, name))]));
 
-test('with no names, install-claude.sh links every non-legacy skill and nothing else, and in HOME writes only the settings file the flow hook goes in', t => {
+test('with no names, install-claude.sh links every non-legacy skill and nothing else, and writes nothing in HOME', t => {
   const { linked, homeHolds } = install(t);
   assert.deepEqual(linked, linksTo(everySkill().filter(name => !isLegacy(name))));
-  assert.deepEqual(homeHolds.sort(), ['.claude', path.join('.claude', 'settings.json')]);
+  assert.deepEqual(homeHolds, []);
 });
 
 test("a skill named alone brings its soft-deps along, theirs included, and nothing else", t => {
@@ -65,19 +65,5 @@ test('a dry run with no names changes nothing: no skills dir, nothing in HOME', 
   const { run, target, homeHolds } = runIn(t, ['--dry-run']);
   assert.equal(run.status, 0, run.stderr);
   assert.equal(fs.existsSync(target), false);
-  assert.deepEqual(homeHolds(), []);
-});
-
-test('with no node on PATH, a full install still links every non-legacy skill, succeeds, and writes nothing in HOME', t => {
-  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'install-claude-bin-'));
-  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
-  for (const tool of ['bash', 'dirname', 'basename', 'awk', 'mkdir', 'ln', 'readlink', 'grep', 'cat']) {
-    const found = spawnSync('bash', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim();
-    fs.symlinkSync(found, path.join(bin, tool));
-  }
-  const { run, target, homeHolds } = runIn(t, [], { PATH: bin });
-  assert.equal(run.status, 0, run.stderr);
-  const linked = Object.fromEntries(fs.readdirSync(target).map(name => [name, fs.realpathSync(path.join(target, name))]));
-  assert.deepEqual(linked, linksTo(everySkill().filter(name => !isLegacy(name))));
   assert.deepEqual(homeHolds(), []);
 });
