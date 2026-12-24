@@ -25,17 +25,3 @@ That's the complete set. Anything else in a skill's frontmatter (e.g. `disable-m
 1. Agent sees skill name + description in system prompt (always present)
 2. Agent reads the full SKILL.md when a task matches (on-demand)
 3. Agent follows instructions, loading additional files as referenced
-
-This means:
-- **Description** is the only thing always in context — it must be good
-- **SKILL.md** is loaded into the working context window — size matters
-- **Referenced files** are loaded on-demand — use for detailed/situational content
-
-## Common Issues
-
-- Description too vague → agent doesn't know when to use the skill
-- Description too long → wastes system prompt space for all conversations
-- SKILL.md too large → consumes working context needed for the task
-- Relative paths wrong → agent can't find referenced files
-- Name doesn't match directory → validation warning
-- Missing description → skill won't load at all

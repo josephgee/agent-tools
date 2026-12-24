@@ -61,6 +61,10 @@ diagrams how a feature moves through `feature-spec`, `slice-plan`, `slice-loop` 
   leave-it-better standard: findings are sorted into debt the PR adds, debt it leaves in code it changes (both
   the author's to fix now), and debt nearby (not theirs). Then walks the user through each concern
   while they write their own feedback. Never posts.
+- **[skill-dev](skills/skill-dev/SKILL.md)** — Changes or creates a skill: settles what an agent did
+  wrong or should newly do, makes the smallest edit that answers it, has a subagent run
+  `skill-review` on the change, and commits on approval. The small counterpart to the
+  `feature-spec` → `slice-plan` → `slice-loop` flow, which is for code.
 - **[skill-review](skills/skill-review/SKILL.md)** — Reviews agent skills for effectiveness,
   structure, and context management.
 - **[flow-retro](skills/flow-retro/SKILL.md)** ([setup guide](skills/flow-retro/README.md)) — Reads a
