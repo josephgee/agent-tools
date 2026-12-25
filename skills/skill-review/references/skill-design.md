@@ -21,7 +21,8 @@ What makes a skill work. Used to design one before it is written, and to judge o
 
 - **What does an agent get wrong without this?** Write that, and leave out what it would do anyway.
 - **What does the agent have to be told?** It has nothing but the skill: not the conversation that
-  produced it, nor the repo's other skills.
+  produced it, nor other skills, except those it declares as dependencies. For those, say what to
+  read or invoke, and when, instead of copying their content in.
 - **How much freedom does each step need?** An exact command where a mistake is costly or the order
   matters; a goal and its constraints where judgment is needed.
 - **Where a step has a preferred path and a fallback, make the preferred one the concrete one**,
@@ -61,9 +62,8 @@ list, gets skipped.
 - **How long does it run?** The body is read into the conversation once, so later work buries it:
   attention is weakest in the middle, well before the window fills. Compaction then cuts it. Claude
   Code keeps only the first 5,000 tokens of each skill, within 25,000 for all of them, newest first;
-  assume other harnesses keep nothing. Keep each
-  instruction at its step. If one that must survive falls after the first 5,000 tokens, shorten the
-  skill or put it in the rules-in-force header below.
+  assume other harnesses keep nothing. Keep each instruction at its step. If one that must survive
+  falls after the first 5,000 tokens, shorten the skill or put it in the rules-in-force header below.
 - **When is state written to disk, and read back?** Too rarely loses it at compaction; too often
   wastes turns.
 

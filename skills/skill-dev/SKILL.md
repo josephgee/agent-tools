@@ -15,7 +15,8 @@ of a failure is the evidence for the change; don't ask for it to be reproduced.
 
 Resolve the skill directory's real path with `realpath`: installed skills are often symlinks. The
 git repo that contains it is "the repo" in every step below, whatever project this session is in. If
-it isn't in one, ask the user where the source is.
+it isn't in one, ask the user where the source is. For a new skill, ask which repo and directory it
+goes in.
 
 Read the whole skill, the repo's own rules for skills (`AGENTS.md`, `CLAUDE.md`), and the issue or
 session the user points to. Then ask **one question at a time**, each with your recommended answer,
@@ -31,15 +32,15 @@ wanted behavior, write the sentence and go on without waiting for agreement.
 **Several behaviors** become a short list in the conversation, agreed before any edit. Take each
 through steps 2 to 5 on its own, one commit each; at the start of each, re-read those steps in this
 file and restate what is left on the list. A new skill is one change, however many behaviors it
-has: one design, one review, one commit. If a behavior needs script code, build that part with
-the user's normal way of building code.
+has: one design, one review, one commit.
 
 ## 2. Design
 
 Read `../skill-review/references/skill-design.md`, relative to this file, and answer the questions
 this change affects; for a new skill, all of them. Then show the user, in one message:
 
-- **Mechanism** — a step, a rule in force, a check, a script, or a file the skill keeps. If an
+- **Mechanism** — a step, a rule in force, a check, a script, or a file the skill keeps. Script
+  code is built the user's normal way of building code, with tests, not in step 3. If an
   existing instruction already covers the behavior, first settle whether the agent had it in
   context, from the session or by asking the user. If not, fix what kept it out: the description,
   a link, a subagent's prompt. If so, rewording or repeating it is the weak fix: recommend a check,
@@ -94,4 +95,5 @@ Ask whether to commit. If they ask for a change, make it, then show the new diff
 Commit only on a yes, and don't push. Stage exactly the files you showed, by path: `git add -N` has
 not staged a new file's content. The message says what the agent now does, then the failure
 that prompted it, concretely enough that someone reading later sessions could recognise it
-happening again. Follow the repo's own commit rules for the rest.
+happening again. If nothing failed, it gives the need the change answers instead. Follow the repo's
+own commit rules for the rest.

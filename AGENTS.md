@@ -25,9 +25,9 @@ which `skill-dev` needs before a passage can be cut. Plans and ledgers are delet
   — check it directly if unsure about required frontmatter, file layout, or other spec
   details, rather than relying on any paraphrase of it here or elsewhere in this repo.
 - One directory per skill under `skills/<skill-name>/`. `SKILL.md` frontmatter's `name` must
-  equal the directory name. This is stricter than the spec requires and stricter than any
-  harness enforces — it's a policy of this repo, needed because skills are consumed by multiple
-  harnesses via symlinks of the bare directory name (see `README.md`).
+  equal the directory name. The spec requires this even where a harness doesn't enforce it, and it
+  matters here because multiple harnesses consume skills via symlinks of the bare directory name
+  (see `README.md`).
 - Don't add a central manifest or index — skills are discovered by directory listing, and
   any cross-skill dependency info lives in the dependent skill's own `SKILL.md` frontmatter
   (`metadata.soft-deps`, a space-separated list of skill names), never in a shared file. An

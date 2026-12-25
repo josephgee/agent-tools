@@ -15,13 +15,7 @@ Quick reference for reviewing skills against the [Agent Skills specification](ht
 | `description` | Yes | Max 1024 chars. Specific enough for the agent to decide when to load the skill. |
 | `license` | No | License name or reference. |
 | `compatibility` | No | Max 500 chars. Environment requirements. |
-| `metadata` | No | Arbitrary key-value mapping. |
+| `metadata` | No | Map of string keys to string values. |
 | `allowed-tools` | No | Space-delimited tool list (experimental). |
 
 That's the complete set. Anything else in a skill's frontmatter (e.g. `disable-model-invocation`) is a harness extension — don't flag it as invalid, but don't treat it as portable either.
-
-## How Skills Are Loaded
-
-1. Agent sees skill name + description in system prompt (always present)
-2. Agent reads the full SKILL.md when a task matches (on-demand)
-3. Agent follows instructions, loading additional files as referenced
