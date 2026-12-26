@@ -19,20 +19,36 @@ it isn't in one, ask the user where the source is. For a new skill, ask which re
 goes in.
 
 Read the whole skill, the repo's own rules for skills (`AGENTS.md`, `CLAUDE.md`), and the issue or
-session the user points to. Then ask **one question at a time**, each with your recommended answer,
-and never one you could look up. Stop when you can write this and the user agrees to it:
+session the user points to. Then explore the scope, however complete the request looks:
+
+- **Undefined terms:** words two agents could read differently, such as "huge". Ask what they mean;
+  don't choose a meaning and present it later as part of the design.
+- **Side effects:** where else the new behavior would apply, and what it changes for other steps
+  and skills.
+- **Unintended consequences:** how an agent could do exactly what is asked and still go wrong.
+- **Splits:** whether this is several changes. If so, recommend the split and which goes first.
+
+Look up what you can. Ask the user the rest, **one question at a time**, each with your recommended
+answer. Ask only what would change the behavior or what is out of scope: mechanism and placement
+belong to step 2. For a new skill, also settle what should make an agent load it, and when it is
+finished.
+
+Then show the user what you found on each of the four, even if "nothing", what is out of scope, and
+the behavior. List each undefined term with its meaning and where that came from (the user, or a
+file), and write the definitions into the behavior:
 
 > When <situation>, the agent <did this>. It should <do this>.
 
-For a new skill or new behavior, nothing has failed yet: drop the middle sentence, and also settle
-what should make an agent load the skill, and when it is finished. For a correction with no failure
-behind it, such as a dead link, drop it too. If the request already gives the situation and the
-wanted behavior, write the sentence and go on without waiting for agreement.
+Drop the middle sentence if nothing has failed yet. **Stop until the user agrees**, before any
+design. The only exception is a correction that leaves every instruction's meaning the same, such as
+a typo or a dead link: write the behavior and go on to step 2. Rewording an instruction doesn't
+qualify.
 
-**Several behaviors** become a short list in the conversation, agreed before any edit. Take each
-through steps 2 to 5 on its own, one commit each; at the start of each, re-read those steps in this
-file and restate what is left on the list. A new skill is one change, however many behaviors it
-has: one design, one review, one commit.
+**Several behaviors** become a short list in the conversation. Explore and agree every one on it
+before any design. Then take each through steps 2 to 5 on its own, one commit each; at the start of
+each, re-read those steps in this file, and restate its agreed behavior, what is out of scope, and
+what is left on the list. A new skill is one change, however many behaviors it has: one design, one
+review, one commit.
 
 ## 2. Design
 
@@ -73,11 +89,11 @@ with this prompt filled in:
 
 > Working directory: <absolute repo path>. Use the skill-review skill on <skill directory>. This
 > is the review step of a change the user asked for. The change is `git diff HEAD -- <files this
-> change touches>`. It is meant to do this: <the agreed behavior and design>. Read the whole
-> skill, but report only problems the change causes or makes worse, and whether an agent following
-> the new text would do what is intended. In place of the skill's output format, return a list of
-> findings, most serious first, each with file, line, and the wrong action an agent would take.
-> Return "no findings" if there are none. Edit nothing.
+> change touches>`. It is meant to do this: <the agreed behavior, what is out of scope, and the
+> design>. Read the whole skill, but report only problems the change causes or makes worse, and
+> whether an agent following the new text would do what is intended. In place of the skill's
+> output format, return a list of findings, most serious first, each with file, line, and the
+> wrong action an agent would take. Return "no findings" if there are none. Edit nothing.
 > A progress report is not an end: return only when the review is complete.
 
 If it returns neither findings nor "no findings", re-send it, at most twice, then tell the user the
