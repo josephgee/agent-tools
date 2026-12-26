@@ -255,7 +255,10 @@ Re-read the re-read set. Then:
    (`git -C "$top" status --short` shows nothing), and that
    `git -C "$top" diff --stat <previous-pr-branch> HEAD -- <plans-dir>/` adds no file a guest left
    there — a guest that broke obligation 5 would ship its state file. Remove one with `git rm` and
-   commit before squashing.
+   commit before squashing. If `git -C "$top" merge-base --is-ancestor <previous-pr-branch> HEAD`
+   fails, the PR below was amended: rebase onto it first, per step 3 of *Red after approval* in
+   [references/background-suite.md](references/background-suite.md), or the squash reverts the
+   amendment.
 
    ```bash
    top=$(git rev-parse --show-toplevel)
@@ -286,6 +289,14 @@ Re-read the re-read set. Then:
    a signature, a moved responsibility, a new type or module — send the new diff through one
    design-review round as in step 2 before re-presenting. It is a re-slice instead only when it
    pulls in work another PR in the plan owns — then say which and ask.
+
+   **If the user asks to split this PR**, stop the run, note the sha of the commit you presented in
+   this PR's ledger entry, and split the branch into a stack along the lines they name. The split
+   changes no code: `git -C "$top" diff <that sha> <top branch of the stack>` must print nothing.
+   Then re-slice the plan to match; a new PR may go before this one. The code already exists, so ask
+   for no strategy and hand nothing off: each PR gets an `in progress` ledger entry with this one's
+   strategy, its Attempts line `handed back`, and no Suite field, then goes through the boundary
+   from this step, lowest first. Before each later one, wait for the run below it to read `0`.
 4. **Approval is one of two answers: *publish*, recommended, or *hold*.** On either, first
    **apply the keeps**, each `git -C "$top" add -f <path> && git -C "$top" commit --amend
    --no-edit`, then delete its exclude line and set its Net entry to `committed: <path>` — the run
@@ -342,9 +353,9 @@ re-slicing. Tell the user.
 The one write this skill makes to the plan besides the net (*Laying the net*). Re-read `../slice-plan/references/slicing.md`,
 *Re-slicing*, and edit the plan's `## PRs` section only, and only PRs the ledger shows not started
 — or the current PR's own behavior sentence, narrowed to what is already delivered when the rest
-moves to a new PR immediately after it. Feature, criteria and Constraints stay as agreed; changing
-them is a new `slice-plan` session. A split or a narrowing is minor; a drop, a reorder, or widening
-a PR into another's work goes to the user first. A
+moves to a new PR immediately after it, or before it in a split the user asks for at review.
+Feature, criteria and Constraints stay as agreed; changing them is a new `slice-plan` session. A
+split or a narrowing is minor; a drop, a reorder, or widening a PR into another's work goes to the user first. A
 `refactor PR needed` discovery becomes a `Kind: refactor` PR immediately after this one, its
 reason the deferred pattern; tell the user. A new PR takes the next free `NN`. Set the plan's **Last updated**.
 
