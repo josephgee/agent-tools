@@ -37,7 +37,8 @@ already set.
 > this codebase's conventions, and does it preserve existing behavior while reshaping any structure
 > that doesn't fit this change, rather than designing around it? Run the change-source probe from
 > `design-principles`' *Single responsibility* lens on every unit the draft adds or modifies, with its
-> table: for a modified unit, mark its lines; for a new one, mark the parts of the interface sketch
+> table: for a modified unit, mark its lines (in a function over 100 lines, only the steps the change
+> affects: the rest is not this slice's debt); for a new one, mark the parts of the interface sketch
 > each request would change. Does it hold up against the rest of SOLID and the
 > component-cohesion/coupling principles, does Simple Design's priority order (tests pass >
 > intention clear > no duplication > fewest elements) suggest a smaller design. Report findings

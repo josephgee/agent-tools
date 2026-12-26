@@ -133,7 +133,7 @@ flowchart LR
 
 | Phase | What happens |
 |---|---|
-| MAKE ROOM | Pins untested code with `backfill-tests`, then does a behavior-preserving refactor. If it outgrows a few commits, the Builder returns `blocked` so it can become its own slice. |
+| MAKE ROOM | Pins untested code with `backfill-tests`, then does a behavior-preserving refactor. In a function over 100 lines, it covers only the steps around the change, extracting them so the function ends smaller. If it outgrows a few commits, the Builder returns `blocked` so it can become its own slice. |
 | RED | Writes unit tests from the interface sketch against stubs that raise, and proves each test fails. A test that passes at once gets a mutation check. |
 | GREEN | Implements the tests as one piece, running targeted tests only. Three flat runs means discard the attempt and go one test at a time. |
 | TIDY | Refactors the whole slice diff, and treats any untested changed path as a finding. |

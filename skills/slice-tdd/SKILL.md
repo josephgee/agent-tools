@@ -184,7 +184,8 @@ repository." Reading code is fine; probing behavior by running it waits for BUIL
    web, consult whatever knowledge bases are available, revise the doc against what it finds.
    Include in the bundle, verbatim: "Preserve existing behavior the behavior sentence doesn't
    change; existing structure is material, not a constraint — where its shape doesn't fit, reshape
-   it rather than work around it." It returns one artifact, containing:
+   it rather than work around it. In a function over 100 lines, reshape only the steps the change
+   affects, by extracting them." It returns one artifact, containing:
    - **In `internal` mode, the behavior list** — the individual observable behaviors that
      together deliver the behavior sentence, one sentence each, no "and", each traceable to the
      sentence or a criterion this slice advances. This is the slice's target, as ACCEPT's table is

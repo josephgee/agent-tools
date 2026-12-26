@@ -56,18 +56,32 @@ test that passed before it, and survives one repair attempt, is discarded per
 **Re-read the Rules in Force header first.**
 
 **Gate:** this phase runs only if the design will *modify* existing code (the Design section's
-file list), earlier slices' included. New files and pure additions never qualify. If the gate
-doesn't fire, write `skipped — <one-line reason>` under the state file's `MAKE ROOM`, set
-the phase to RED (IMPLEMENT in `yolo`), commit the state file, and move on.
+file list), earlier slices' included. New files and pure additions never qualify, except
+code added inside a function over 100 lines. If the gate doesn't fire, write
+`skipped — <one-line reason>` under the state file's `MAKE ROOM`, set the phase to RED (IMPLEMENT in `yolo`), commit the state file, and move on.
 
 When it fires, in this order:
 
-1. **Pin first**, only where that code (a) was **not written in this feature's earlier slices** —
+1. **Bound the huge functions.** Count the lines of each existing function the design modifies.
+   One over 100 is huge: this slice owns only the steps listed here, and the rest is not its debt.
+   A step is a block one level below the function's name, not a single line. List:
+   - **each step the change edits or adds code inside** — the surrounding step;
+   - **where new code goes between steps**, with nothing surrounding it, one adjacent step: the one
+     just before, unless the one after is clearly the better function to pull out. The new code
+     gets a function of its own.
+
+   If a step to list is itself over 100 lines, list only a smaller block inside it: the one
+   surrounding the change, if there is one. Record the function, its line count and the listed steps under `MAKE ROOM`.
+2. **Pin first** (in a huge function, only the listed steps and what they hand the rest of it:
+   values, mutated state, early exits), only where that code (a) was **not written in this
+   feature's earlier slices** —
    feature-internal code is already covered by construction — and (b) is **not already pinned by
    tests you trust** to catch a behavior change: pin its current behavior — invoke the
    `backfill-tests` skill; it carries the quality bar (intent-derived expectations, proven
    falsifiable). Commit: `slice-tdd: pin <what> before <slice-slug>`.
-2. **Then the preparatory refactor**: make the change easy before making the easy change.
+3. **Then the preparatory refactor**: make the change easy before making the easy change. In a
+   huge function that means extracting the listed steps into well-named functions, so the change
+   lands in those and the original ends smaller; leave its other steps as they are.
    Behavior-preserving only; targeted tests green after each step, the pins included. An earlier
    slice's test the reshape breaks moves with it — call site, name, location — its assertions
    unchanged. Commit: `slice-tdd: make room for <slice-slug>`.

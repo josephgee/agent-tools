@@ -94,6 +94,7 @@ here.>
 
 - skipped — <one-line reason the gate did not fire> | pinned: <what, commit> ; refactored: <what,
   commit>
+- huge: none | `<function>` — <N> lines — <steps listed>
 
 ## RED
 
@@ -109,7 +110,7 @@ here.>
 ## Pressure Log
 
 Appended during GREEN (at each milestone, whenever a smell bites, and at every flat run) or once at
-IMPLEMENT's exit in yolo; drained to empty at REVIEW step 0 — every `hold` ends as a fix or a dismissal with a reason.
+IMPLEMENT's exit in yolo, and at TIDY for a huge function that didn't shrink; drained to empty at REVIEW step 0 — every `hold` ends as a fix or a dismissal with a reason.
 
 - flat run 2 of 3 — nothing new passing
 - count reset — `<test name>` now passing
@@ -142,8 +143,8 @@ review fix) or moves a net proof, one line each. The hand-back report carries it
 ## TIDY
 
 - proven, not kept: none | <each `change-only` test deleted>
-- <what the whole-diff refactor changed and deleted>; net lines: +A −D; coverage: <tool and
-  result | walked by hand — no tooling>
+- <what the whole-diff refactor changed and deleted>; net lines: +A −D; huge: none | `<function>` <N before> →
+  <N after>; coverage: <tool and result | walked by hand — no tooling>
 
 ## Review
 

@@ -13,7 +13,9 @@ have done.
 Apply the `refactor` skill's [references/standard.md](../../refactor/references/standard.md) —
 read it now. Read the file directly; do **not** invoke the `refactor` skill, whose workflow
 would demand a clean tree and start a test-net check of its own. **The scope** is the whole
-slice diff. **The log** is the state file: decision context and `comment kept` lines go on
+slice diff; in a huge function (as MAKE ROOM defines it, by its size before this slice), only the
+functions extracted from it and the lines the slice changed. **The log** is the state file:
+decision context and `comment kept` lines go on
 `Learned` (the loop folds it into the squash commit); deletion candidates go in `## Out of
 Scope`; a cleanup the plan gives a later PR goes in `## Later-PR Discoveries`, not into this diff; a missing pin is a test to add now. On top of the standard (in `yolo` there are no RED
 tests: the test checks below cover only pins and persisted proofs, and *Duplication across RED's
@@ -23,9 +25,16 @@ tests* is skipped):
   behaviors written together tend to repeat each other's shapes — and check the diff against the
   code the Design's pointers name.
 - **Holistic overgrowth**: a test set implemented holistically quietly grows one function that
-  does the work of three. List every function the slice added or grew; under each, write its
-  steps one level below its name. A function whose steps don't fit under its name gets broken
-  up now, each cut held to the standard's *Signatures* and promise checks.
+  does the work of three. List every function the slice added or grew, huge ones aside;
+  under each, write its steps one level below its name. A function whose steps don't fit under its
+  name gets broken up now, each cut held to the standard's *Signatures* and promise checks.
+- **Huge functions end smaller**: for each one the slice changed, check two things, and write its
+  line count at the base branch and now on the state file's `TIDY` line.
+  - The slice's lines left in it are only calls and wiring. Move any others into the extracted
+    functions, or one of their own.
+  - It has fewer lines than at base. If not, extract one more step, chosen as MAKE ROOM chooses
+    them. Pin any step MAKE ROOM didn't pin before extracting it. Still not smaller: append it to
+    the pressure log as a `hold`, with the reason.
 
 ## Test Code
 
