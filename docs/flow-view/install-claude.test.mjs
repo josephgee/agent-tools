@@ -22,13 +22,12 @@ function install(t, ...args) {
   return { linked, homeHolds: fs.readdirSync(home, { recursive: true }) };
 }
 
-const isLegacy = name => /^\s*legacy:\s*"?true"?\s*$/m.test(fs.readFileSync(path.join(SKILLS, name, 'SKILL.md'), 'utf8').split(/^---$/m)[1] ?? '');
 const everySkill = () => fs.readdirSync(SKILLS).filter(name => fs.existsSync(path.join(SKILLS, name, 'SKILL.md'))).sort();
 const linksTo = names => Object.fromEntries(names.map(name => [name, fs.realpathSync(path.join(SKILLS, name))]));
 
-test('with no names, install-claude.sh links every non-legacy skill and nothing else, and writes nothing in HOME', t => {
+test('with no names, install-claude.sh links every skill and nothing else, and writes nothing in HOME', t => {
   const { linked, homeHolds } = install(t);
-  assert.deepEqual(linked, linksTo(everySkill().filter(name => !isLegacy(name))));
+  assert.deepEqual(linked, linksTo(everySkill()));
   assert.deepEqual(homeHolds, []);
 });
 
@@ -40,7 +39,7 @@ test("a skill named alone brings its soft-deps along, theirs included, and nothi
 
 test('--list names the same skills the no-names install links', t => {
   const run = spawnSync(path.join(REPO, 'install-claude.sh'), ['--list'], { encoding: 'utf8' });
-  assert.deepEqual(run.stdout.trim().split('\n').sort(), everySkill().filter(name => !isLegacy(name)));
+  assert.deepEqual(run.stdout.trim().split('\n').sort(), everySkill());
 });
 
 function runIn(t, args, env = {}) {

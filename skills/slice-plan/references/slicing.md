@@ -9,7 +9,7 @@ ships as one PR; if the project has no forge, it still means the same thing — 
 doesn't depend on the tooling.
 
 *In this file, "slice" means that unit of review — what `slice-plan`'s plan calls a PR, the
-occasional `refactor` or `scaffolding` PR included. The legacy `tdd` skill reads it the same way.*
+occasional `refactor` or `scaffolding` PR included.*
 
 Slicing is decided before a strategy is chosen, and it does not change when the strategy does.
 A slice executed by hand, by an agent one-shotting it, or by a test-first loop is the same slice:

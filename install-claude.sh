@@ -13,7 +13,7 @@
 # It never clobbers: an existing real directory, or a symlink pointing somewhere
 # else, is reported and skipped. Re-running is safe (idempotent).
 #
-# What gets installed: with no selection, every non-legacy skill. Otherwise what's
+# What gets installed: with no selection, every skill. Otherwise what's
 # selected: skills by name, or --skills for all of them (needed beside --personal-md).
 #
 # --personal-md is a separate concern: it wires up personal/working-with-joe.md, a
@@ -26,12 +26,9 @@
 # names), it skips the "no names -> install everything" default and only
 # does the CLAUDE.md wiring.
 #
-# A skill marked `legacy: "true"` in its frontmatter metadata is left out of the
-# link-everything default (and --list) but still links when named explicitly.
-#
 # Usage:
-#   ./install-claude.sh                        # all non-legacy skills
-#   ./install-claude.sh --skills --personal-md # all non-legacy skills, and the CLAUDE.md import
+#   ./install-claude.sh                        # all skills
+#   ./install-claude.sh --skills --personal-md # all skills, and the CLAUDE.md import
 #   ./install-claude.sh slice-tdd design-review  # link those (+ their soft-deps)
 #   ./install-claude.sh --list                 # list available skills, then exit
 #   ./install-claude.sh --dry-run slice-tdd    # show what would happen, change nothing
@@ -64,28 +61,24 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 # --help tracks the header automatically instead of hard-coded line numbers.
 usage() { awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "${BASH_SOURCE[0]}"; }
 
-# Value of a metadata key in a skill's SKILL.md frontmatter (quotes stripped), or nothing.
-frontmatter_value() {
+# Space-separated soft-deps declared in a skill's SKILL.md frontmatter, or nothing.
+soft_deps() {
   local f="$skills_dir/$1/SKILL.md"
   [ -f "$f" ] || return 0
-  awk -v key="$2" '
+  awk '
     NR==1 && $0=="---" { infm=1; next }
     infm && $0=="---" { exit }
-    infm && $0 ~ "^[[:space:]]*" key ":[[:space:]]*" {
-      sub("^[[:space:]]*" key ":[[:space:]]*", ""); gsub(/"/, ""); print; exit
+    infm && /^[[:space:]]*soft-deps:[[:space:]]*/ {
+      sub(/^[[:space:]]*soft-deps:[[:space:]]*/, ""); gsub(/"/, ""); print; exit
     }
   ' "$f"
 }
-
-# Space-separated soft-deps declared in a skill's SKILL.md frontmatter, or nothing.
-soft_deps() { frontmatter_value "$1" soft-deps; }
 
 list_skills() {
   local d name
   for d in "$skills_dir"/*/; do
     name="$(basename "$d")"
     [ -f "$d/SKILL.md" ] || continue
-    [ "$(frontmatter_value "$name" legacy)" = "true" ] && continue
     printf '%s\n' "$name"
   done
 }

@@ -15,9 +15,6 @@ diagrams how a feature moves through `feature-spec`, `slice-plan`, `slice-loop` 
 
 ## Skills
 
-- **[tdd](skills/tdd/SKILL.md)** *(legacy; not installed by default — superseded by `slice-plan` + `slice-loop` + `slice-tdd`)* — Guides strict Test-Driven Development (TDD) as a learning
-  loop, via THINK-RED-GREEN-REFACTOR cycles with a persistent state file for tracking design
-  evolution and backlog.
 - **[slice-tdd](skills/slice-tdd/SKILL.md)** — Builds one slice test-first from a host's handoff
   block and hands back a report, with every heavy step delegated so a long slice list fits one host
   session. Depends on no particular host — `slice-loop` provides the block, and any loop that fills
@@ -31,8 +28,7 @@ diagrams how a feature moves through `feature-spec`, `slice-plan`, `slice-loop` 
   ordered sequence of independently reviewable PRs — mostly vertical slices, the occasional
   refactor — with the dependencies between them, proposes a split when the sequence shows the
   feature is several, and stops at an agreed plan file. Useful without building anything: the
-  plan can become tickets instead. Its `references/slicing.md` is the slicing doctrine `tdd`
-  defers to.
+  plan can become tickets instead.
 - **[slice-loop](skills/slice-loop/SKILL.md)** — Builds an agreed `slice-plan` plan one PR at a
   time, choosing *how* each gets built as it goes — a test-first guest for one, the agent directly
   for the next, the user by hand for another. Cuts a stacked branch per PR, reviews and squashes at
@@ -50,7 +46,7 @@ diagrams how a feature moves through `feature-spec`, `slice-plan`, `slice-loop` 
   net onto existing, poorly-tested code: expected values derived from intent rather than read off
   the implementation, every test proven falsifiable by perturbing the code it claims to pin, and
   assertions on behavior rather than wiring. Surfaces bugs as expected-to-fail tests to fix at the
-  end. The inverse of `tdd`, for code that already exists.
+  end. The inverse of `slice-tdd`, for code that already exists.
 - **[pin-impacted-flows](skills/pin-impacted-flows/SKILL.md)** — Finds the flows a change could break outside
   its own feature — other pages, roles and routes on the same shared code, and earlier fixes it
   could undo — and pins each with an acceptance proof of today's behavior, proven red against a
@@ -109,7 +105,7 @@ into `~/.claude/skills`, so it coexists with skills already there, and never ove
 existing directory or a symlink pointing elsewhere. Re-running is safe.
 
 ```bash
-./install-claude.sh                     # all non-legacy skills
+./install-claude.sh                     # all skills
 ./install-claude.sh slice-tdd design-review   # link those (+ their soft-deps)
 ./install-claude.sh --list              # list available skills
 ./install-claude.sh --dry-run slice-tdd # preview, change nothing
