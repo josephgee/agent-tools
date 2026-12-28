@@ -60,7 +60,9 @@ flowchart LR
 ## 3. Per-PR loop: `slice-loop`
 
 The session is the host: it reads the agreed plan, keeps its own ledger, and owns the PR boundary.
-Setup runs once first: clean tree, green baseline, base branch, ledger.
+Setup runs once first: clean tree, base branch brought up to date, green baseline, ledger. The base
+is checked against the remote again when each PR starts and before it is published; a conflict stops
+for your yes to a rebase.
 
 ```mermaid
 flowchart LR

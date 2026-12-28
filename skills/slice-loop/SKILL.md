@@ -82,12 +82,12 @@ files are all in `.git/info/exclude`, so ripgrep skips them silently.
 
 1. **Read the plan** — confirm `Status: agreed`, and read its Feature, Acceptance Criteria,
    Constraints and PRs.
-2. **Establish the ground.** Confirm a clean working tree — stash or commit unrelated work. Identify
-   the test runner and run the full suite: PR 01's rollback rests on a green baseline. A
-   pre-existing failure is the user's call — proceed around it, or stop. The plan does not change
-   either way.
-3. **Confirm the base branch** — what PR 01 is cut from and reviewed against; normally the current
-   branch.
+2. **Confirm a clean working tree and the base branch** — stash or commit unrelated work. The base
+   is what the stack merges into; normally the current branch. Switch to it and bring it up to date,
+   per [references/stack.md](references/stack.md), *Updating the base*.
+3. **Establish the ground.** Identify the test runner and run the full suite: PR 01's rollback rests
+   on a green baseline. A pre-existing failure is the user's call — proceed around it, or stop. The
+   plan does not change either way.
 4. **Create the ledger**, in one write: the Rules in Force header copied verbatim from
    [ledger-format.md](ledger-format.md), the Session block complete, and the Criteria section
    listing every criterion ID from the plan, unticked. A ledger exists only once Setup has run, so
@@ -146,10 +146,9 @@ pick a default when the user hasn't answered: per-PR choice is the reason this s
 
 ### 2. Cut the branch
 
-`git switch -c <feature-slug>/NN-<pr-slug> <previous-pr-branch>` — naming the start point rather
-than trusting `HEAD`. **`<previous-pr-branch>`** is the previous PR's branch, the base branch for
-PR 01. Every PR before the current one has shipped, so there is only ever one candidate — except
-where a PR was dropped after its branch was cut; that branch is left behind and is never a base.
+Follow [references/stack.md](references/stack.md), *Starting a PR*: it checks the base against the
+remote, writes the PR's **Base** line, and cuts `<feature-slug>/NN-<pr-slug>`.
+**`<previous-pr-branch>`**, in every recipe of this skill, is the branch that line names.
 
 **Then set the PR's status from `chosen` to `in progress`** in the ledger before handing off. That
 status asserts the branch exists: `chosen` sends a resume to this step, `in progress` past it.
@@ -295,8 +294,9 @@ Re-read the re-read set. Then:
    changes no code: `git -C "$top" diff <that sha> <top branch of the stack>` must print nothing.
    Then re-slice the plan to match; a new PR may go before this one. The code already exists, so ask
    for no strategy and hand nothing off: each PR gets an `in progress` ledger entry with this one's
-   strategy, its Attempts line `handed back`, and no Suite field, then goes through the boundary
-   from this step, lowest first. Before each later one, wait for the run below it to read `0`.
+   strategy, a Base line naming the branch below it, its Attempts line `handed back`, and no Suite
+   field, then goes through the boundary from this step, lowest first. Before each later one, wait
+   for the run below it to read `0`.
 4. **Approval is one of two answers: *publish*, recommended, or *hold*.** On either, first
    **apply the keeps**, each `git -C "$top" add -f <path> && git -C "$top" commit --amend
    --no-edit`, then delete its exclude line and set its Net entry to `committed: <path>` — the run
@@ -304,18 +304,8 @@ Re-read the re-read set. Then:
    run's status file** — red here is *Red before approval* in
    [references/background-suite.md](references/background-suite.md); absent or still running is
    fine, carry on. If that red fix changed the commit, present it again and ask again: the user
-   approved a commit that no longer exists. Then, unless the answer was *hold*, **publish** — two
-   acts; tell the user which ones you did, since "push" alone could mean either:
-   - **Push the branch.** If an earlier PR's **PR** field reads `held`, its branch must reach the
-     remote first, as this PR's base — and this PR then cannot land until that one is opened. Ask
-     once: open those PRs too (publish them, bottom up), or push their branches only. Then
-     `git -C "$top" push -u origin <branch>`.
-   - **Open the PR**: `gh pr create --base <previous-pr-branch> --head <branch> --fill` — one
-     commit, so its subject and body become the PR's. If one already exists for the branch, an
-     interrupted session opened it: record that one.
-
-   If either act fails — no remote, no `gh`, auth, a base branch already merged and deleted (see
-   Cleanup's restack) — show the error, record `held`, and carry on.
+   approved a commit that no longer exists. Then, unless the answer was *hold*, **publish**, per
+   [references/stack.md](references/stack.md), *Publishing a PR*. It checks the base once more first.
 5. **Update the ledger**: mark the PR `shipped`, set its **PR** field — `#<number>` or `held`, and
    `branch only` on each earlier one whose branch you just pushed — close its Attempts line, tick each criterion its
    obligation-2 proof now satisfies — with the test or proof that does, copied from the report's
@@ -426,15 +416,17 @@ entangled it — the abandoned attempts are the part worth reading. Then run Cle
 
 ## Cleanup
 
-1. **Report the branch stack** — each PR's branch and its base — and offer to restack
-   (`git rebase --onto <new-base> <old-base> <branch>`, from the bottom up) if an earlier PR was
-   amended or merged after a later one was cut off it. Name separately any branch left behind by a
-   dropped PR. A restacked branch already on the remote needs a force push: name them and ask.
+1. **Report the branch stack** — each PR's branch and its base — and run *Checking the base* in
+   [references/stack.md](references/stack.md), which proposes a rebase only for a conflict.
+   If an earlier PR was amended after a later one was cut off it, offer to restack
+   (`git rebase --onto <new-base> <old-base> <branch>`, from the bottom up). Name separately any
+   branch left behind by a dropped PR. A restacked branch already on the remote needs a force push:
+   name them and ask.
 2. **List each PR whose PR field reads `held` or `branch only`**, and offer to publish them, bottom
    up, per the boundary's step 4.
-3. **Remove this feature's suite runs** — `rm -rf "<dir>"` for each `<dir>` a ledger **Suite** field
-   names. Runs of other features share the parent `slice-suite` directory; touch nothing there you
-   did not read from this ledger.
+3. **Remove this feature's suite runs**, once none is still going — `rm -rf "<dir>"` for each
+   `<dir>` a ledger **Suite** field names. Runs of other features share the parent `slice-suite`
+   directory; touch nothing there you did not read from this ledger.
 4. **Settle the ledger, the net and the plan — once the user says every PR has merged.** Until
    then review comments may still come in (*Review comments on a shipped PR*), and they need the
    ledger and the net. Delete each untracked net proof the ledger's Net section lists, with its

@@ -112,7 +112,8 @@ one. The review is spent, but a PR that breaks the suite never met the bar it wa
 against. The next PR's code has not started (you held it), so the reopen is cheap. Every step
 below can be re-entered after an interruption; `resume.md` sends a resume here whenever a
 shipped PR's **Suite** reads `red:`. Set `top=$(git rev-parse --show-toplevel)` in the same
-call as each command below.
+call as each command below. If the PR has already merged, a fix on its branch reaches nobody:
+propose it as a new PR before the next one, per SKILL.md's *Re-slicing*, instead of these steps.
 
 1. Set the shipped PR's **Suite** to `red: <failing tests>, <dir>`. If the next PR's
    branch is cut, confirm it holds no code:

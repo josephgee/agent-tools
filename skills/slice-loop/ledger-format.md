@@ -28,7 +28,8 @@ abandon. Never edited or summarized.
 
 - Build only an `agreed` plan. Write to it only to re-slice (PRs not started, or narrowing the
   current one; drops, reorders and widening go to the user first) or to add a net entry.
-- One PR = one branch off the previous PR's branch (base branch for PR 01). Branch names, never shas.
+- One PR = one branch, cut only through `references/stack.md`, off the branch its Base line names.
+  Branch names, never shas.
 - Choose the strategy per PR and record it here before its branch is cut. State the executor's
   obligations at every handoff.
 - Lay a PR's net before its code; re-check it at every boundary and on every change after one. No
@@ -45,7 +46,10 @@ abandon. Never edited or summarized.
 - The plan, this ledger and reports are never committed. Never `git add` or `clean -x` them.
 - A PR the user took by hand is theirs: write no code in it.
 - Push only a branch already on the remote, or on an approval answered *publish*, or when the
-  user asks. Open a PR only on the latter two. A force push needs its own yes.
+  user asks. Open a PR only on the latter two. A force push needs its own yes, or a yes to a rebase
+  proposal that named the branch.
+- Before saying or assuming that a PR or fix has or hasn't merged, look: `gh pr view`, or `git fetch`
+  and the log. This ledger doesn't know. Never propose a rebase onto the base partway through a PR.
 ```
 
 ## The rest of the file
@@ -56,7 +60,8 @@ in one write; a PR's entry appears when its strategy is chosen.
 ```markdown
 ## Session
 - **Plan**: <plans-dir>/slices-<feature-slug>.md
-- **Base branch**: <branch PR 01 is cut from and reviewed against>
+- **Base branch**: <local branch PR 01 is cut from>
+- **PR target**: <the branch the stack merges into, as the remote names it>
 - **Test runner**: `<command>`
 - **Net runner**: `<command running every read-only agent proof in the net>`, or `none yet`
 - **Started**: YYYY-MM-DD
@@ -65,6 +70,7 @@ in one write; a PR's entry appears when its strategy is chosen.
 ## PRs
 
 ### 01 — shipped
+- **Base**: main — clean
 - **Strategy**: internal
 - **PR**: #123
 - **Suite**: green: /home/me/.cache/slice-suite/myrepo-<feature-slug>-01
@@ -79,6 +85,7 @@ in one write; a PR's entry appears when its strategy is chosen.
   - <comment, one line> → <what changed>; net: <new entries, or none>; suite: green
 
 ### 02 — in progress
+- **Base**: <feature-slug>/01-<pr-slug> — declined: <feature-slug>/02-<pr-slug> with <commit>
 - **Strategy**: hand
 - **Attempts**:
   - internal — abandoned: <what entangled, one line>
@@ -110,7 +117,7 @@ Set **Last updated** at each:
 - **Setup** — create the file.
 - **Choosing a strategy** — the PR's entry with status `chosen`, its `Strategy` and its first
   `Attempts` line.
-- **Cutting the branch** — the PR's status to `in progress`.
+- **Cutting the branch** — the PR's `Base` line, then its status to `in progress`.
 - **A guest's return** — the report copied in; the `Attempts` line closed with its Outcome.
 - **The boundary** — `Suite` set to `running: <dir>` at step 3, then status `shipped`, the
   `Attempts` line closed, `PR` set, criteria ticked, backlog items, each net proof's keep or drop.
@@ -129,6 +136,7 @@ The blocked path's fresh attempt lines are writes too.
 |---|---|
 | Heading | `### NN — <status>`, `NN` from the plan. Status is `chosen` (strategy recorded, branch not cut), `in progress` (branch cut) or `shipped`; a PR with no entry has not started. |
 | Strategy | What is running the PR *now*: `acceptance`, `internal`, `yolo`, `navigator`, `direct` or `hand`. |
+| Base | `<branch this PR was cut from> — <result of the last base check>`: `clean`, `declined: <branch> with <commit>` or `unchecked: <why>`, comma-separated, per `references/stack.md`. In an older ledger without one: the previous PR's branch, the base branch for PR 01. |
 | PR | `#<number>` (published), `held` (local only) or `branch only` (pushed under a later published PR, no PR of its own). Set at `shipped`; Cleanup offers to publish the last two. |
 | Suite | `running: <dir>`, then `green: <dir>`, `red: <failing tests>, <dir>`, or `green: fixed — <what>, <dir>` after a reopen — the directory always kept, since Cleanup deletes it. Absent until the boundary. |
 | Attempts | One line per attempt, never removed, **closed in place** as its state changes: `<strategy> — <in progress \| handed back \| shipped \| blocked: <what stopped it> \| abandoned: <what entangled>>`, plus `<acceptance \| internal \| yolo> — paused: design done`, closed in place and followed by a fresh `in progress` line on resume. A `chosen` PR's first line

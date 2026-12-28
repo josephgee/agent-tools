@@ -83,7 +83,7 @@ block keeps paragraphs **1, 2, 3 and 5**, numbered as such:
 > - **Constraints**: `<the plan's Constraints, verbatim — they bind this PR>`
 > - **Test runner**: `<command>`
 > - **Regression net**: `<the Net runner command, and each proof path it runs, committed or untracked, with the break it is red against>`, or `none`
-> - **Base branch**: `<previous PR's branch — what this PR is reviewed against>`
+> - **Base branch**: `<previous-pr-branch — what this PR is reviewed against>`
 > - **Plans directory**: `<plans-dir>`; **feature slug**: `<feature-slug>`; **PR number**: `<NN>`
 > - **Design**: `<path, or none>` — context, not a decision you are bound by
 > - **Plan**: `<plan path>` — read-only context: its later PRs show what is *not* this PR's work.

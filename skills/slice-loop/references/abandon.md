@@ -41,7 +41,7 @@ git -C "$top" clean -fd -- <source dirs>
 git -C "$top" diff --cached --quiet || git -C "$top" commit -m "revert abandoned <strategy> attempt"
 ```
 
-`<previous-pr-branch>` is the branch this PR was cut from — the base branch for PR 01.
+`<previous-pr-branch>` is the branch the PR's **Base** line names.
 The plan, the ledger and any report are untracked, so `restore` never touches them.
 
 Give `<source dirs>` as repo-root-relative paths and keep the `-C`: pathspecs follow the working

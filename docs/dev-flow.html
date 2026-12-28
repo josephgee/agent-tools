@@ -284,13 +284,13 @@ footer { margin-top: 12px; font-size: 13px; color: var(--muted); }
     <div class="card">
       <h2>slice-loop</h2>
       <ol class="track">
-        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Setup, once</b><p>Confirm <code>agreed</code>; clean tree; full suite green (a red baseline is your call); base branch; create the ledger in one write; exclude ledger and reports.</p></div></li>
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Setup, once</b><p>Confirm <code>agreed</code>; clean tree; base branch, fast-forwarded to the remote; full suite green (a red baseline is your call); create the ledger in one write; exclude ledger and reports.</p></div></li>
       </ol>
       <div class="cycle">
         <span class="label">Per-PR cycle</span>
         <ol>
           <li class="step you"><span class="mk"></span><div><span class="who">you</span><b>Choose the builder</b><p>A brief of the PR, one recommended strategy. Recorded <code>chosen</code> before any code. Never carried forward silently.</p></div></li>
-          <li class="step agent"><span class="mk"></span><div><span class="who">agent · subagent</span><b>Prepare the branch and net</b><p>Cut <code>&lt;slug&gt;/NN-&lt;pr&gt;</code> off the previous PR's branch → <code>in progress</code>. Wait for the last suite run. Lay the net (<code>pin-impacted-flows</code>, <code>lay</code>), proven red.</p></div></li>
+          <li class="step agent"><span class="mk"></span><div><span class="who">agent · subagent</span><b>Prepare the branch and net</b><p>Check the base against the remote; a conflict stops for your yes to a rebase. Cut <code>&lt;slug&gt;/NN-&lt;pr&gt;</code> off the previous PR's branch, or off the base once every earlier PR has merged → <code>in progress</code>. Wait for the last suite run. Lay the net (<code>pin-impacted-flows</code>, <code>lay</code>), proven red.</p></div></li>
           <li class="step builder"><span class="mk"></span><div><span class="who">builder</span><b>The builder builds</b><p>slice-tdd with the handoff block, in-session · you by hand · navigator. The loop writes code itself only under <code>direct</code>.</p></div></li>
           <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Take it back</b><p>Report with all six headings → copied into the ledger → deleted. Judged by disk, not the report. <code>blocked</code> → supply, re-slice, or abandon.</p></div></li>
           <li class="step sub"><span class="mk"></span><div><span class="who">subagent</span><b>Boundary checks</b><p>Targeted tests green; net re-checked over the diff; design review (skipped if the guest reported <code>reviewed</code>). Agent triages: cheap fixes committed, rest to backlog.</p></div></li>
@@ -345,7 +345,7 @@ footer { margin-top: 12px; font-size: 13px; color: var(--muted); }
         <h3>Rules in force</h3>
         <ul class="plain">
           <li>Build only an agreed plan; write to it only to re-slice or add a net entry.</li>
-          <li>One PR = one branch off the previous PR's branch. Names, never shas.</li>
+          <li>One PR = one branch, off the branch its Base line names. Names, never shas.</li>
           <li>Choose the strategy per PR, recorded before the branch. State the obligations at every handoff.</li>
           <li>Lay the net before code; re-check at every boundary. No executor edits a net proof.</li>
           <li>Handed back only when the six-heading report exists. Attempt lines closed in place.</li>

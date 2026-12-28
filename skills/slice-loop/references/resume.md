@@ -7,9 +7,9 @@ Read the ledger and the plan its Session names. **Confirm the plan still reads `
 and its criterion IDs match the ledger's Criteria section.** If either fails, the plan changed under
 the build: stop, show the user the difference, and ask how to reconcile it before anything else.
 
-Report the feature, the current PR and where it
-stands, its strategy and attempts so far, any PR whose **Suite** is still `running:` (read its
-status file now, per [background-suite.md](background-suite.md)), the criteria still unticked and
+Report the feature, which of its PRs have merged (ask GitHub, not the ledger), the current PR and
+where it stands, its strategy and attempts so far, any PR whose **Suite** is still `running:` (read
+its status file now, per [background-suite.md](background-suite.md)), the criteria still unticked and
 the PRs remaining. **Confirm the plan, the ledger and the reports are still excluded** —
 `git -C "$top" check-ignore -q <path>` for the plan, the ledger and the current PR's report path
 `<plans-dir>/handback-<feature-slug>-<NN>.md` (it need not exist), with `top=$(git rev-parse
