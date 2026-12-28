@@ -21,10 +21,9 @@ Set `top=$(git rev-parse --show-toplevel)` in the same call as each command.
    not choose. Commit tests and code together. A comment the fix adds is moved per *Comments* in
    `../../refactor/references/standard.md`; a kept one's `comment kept` line goes in the fix
    commit's message and its `Review changes` line.
-5. **Re-check the net, unconditionally**, over the PR's whole diff,
-   `git -C "$top" diff <previous-pr-branch>...HEAD`, per SKILL.md's *Laying the net*. Not just
-   the files the fix touched: a dependency added inside a unit that was already touched is the case
-   this exists for. A found regression means the fix broke that flow: rework the fix.
+5. **Re-check the net** over the fix, `git -C "$top" diff <NN-branch>-pre-review...HEAD`, per
+   SKILL.md's *Re-checking the net*. A found regression means the fix broke that flow: rework the
+   fix.
 6. **Run the targeted tests and the net's `read-only` agent proofs.** Any red here means the fix
    isn't done. If the
    change is structural (a signature, a moved responsibility, a new type or module), send the PR's
@@ -38,7 +37,7 @@ Set `top=$(git rev-parse --show-toplevel)` in the same call as each command.
    directory in this PR's **Suite** field. If later branches exist, start a second run on the last
    branch once the first reads `0`: it is the only check that the later PRs still hold.
 9. **Record it in the ledger**, under the PR's entry: a `Review changes` line per comment, with
-   the comment in one line, what changed, the new net entries or `none`, and the run's result.
+   the comment in one line, what changed, the fix's net check, and the run's result. Show the user the line.
    Ask keep or drop for each new `always-there` entry, as the boundary's step 3 does; a keep is
    `git add -f` and a new commit, pushed with the fix.
    If the PR field reads `#<number>` or `branch only`, push `<NN-branch>` — new commits, no force needed. Every

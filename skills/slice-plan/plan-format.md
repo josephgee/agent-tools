@@ -66,11 +66,15 @@ Mandates from outside the team, each with its source. `None.` when there are non
 
 ## Regression Net
 
-What the feature must not break, from a `pin-impacted-flows` trace. `None.` when it finds nothing.
+What the feature must not break, from a `pin-impacted-flows` trace. `None.` in place of the entries
+when it finds none; the Traced list stays, since a loop re-traces any unit missing from it.
 
 - R1 — <observer> <behaviour> as today, at <place>
   - at risk: <the dependency or earlier fix the change could break>
   - proof: agent | human-only
+
+Traced:
+- <unit>, <path> — used by: <file → routes, pages, roles>; needs: <…>; gives: <…>; earlier fixes: <…>; planned: <…>
 
 ## PRs
 

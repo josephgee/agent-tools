@@ -20,12 +20,14 @@ This skill checks the belief instead of trusting it. It **traces** who else the 
 The caller names one; standalone, ask, recommending `lay`.
 
 - **`trace`**: read-only. Input is a diff (`git diff <base>...<branch>`, or a PR's), or a list of
-  the code a design will touch. Output is the entry list (*Report*). Change nothing in the tree.
+  the code a design will touch. Output is the *Report*. Change nothing in the tree.
 - **`lay`**: trace if no entries were given, then write and prove a proof for each entry (*Laying*).
   Needs a clean tree, with nothing else running in it.
 
 Given an existing net (a list of entries with their proofs), both modes also say which existing
 entries the change reaches.
+
+The trace covers the whole input. Only a caller that names the units to trace narrows it.
 
 ## The trace
 
@@ -90,8 +92,8 @@ For each entry, on the branch where it will run:
    A `change-only` proof is never kept, and never asked about.
 
 **Re-running the net later:** run every `read-only` agent proof on every check. A human-only or
-`mutating` proof is re-run only when a trace says the change reaches its dependency, since each
-run costs the user's time. The trace itself is never skipped.
+`mutating` proof is re-run only when the change reaches its dependency, since each run costs the
+user's time.
 
 ## In a subagent
 
@@ -121,6 +123,12 @@ The caller runs that list with the user, applying and restoring each break itsel
   - shape: always-there | change-only: <why always-there can't catch the break>   (agent proof only)
   - laid: committed | untracked: <path> — red against: <the break>   (lay only)
 
+### Traced
+- <unit>, <path> — used by: <each file that uses it → the routes, pages and roles it reaches>;
+  needs: <providers, contexts, routes, permissions, data>; gives: <what its users rely on>;
+  earlier fixes: <each, or none>; planned: <changes to needs or gives this trace checked against
+  every use, or none>
+
 ### Existing entries reached
 <entry IDs whose dependency this change touches, or none>
 
@@ -133,6 +141,9 @@ The caller runs that list with the user, applying and restoring each break itsel
 ### Out of scope
 <risks in a unit's own logic: unit-test backfill, not this net>
 ```
+
+**Traced** has one line per unit traced, entries or not: a later check compares changes against it.
+List a unit only if all three steps of *The trace* were done for it.
 
 The caller records the report wherever it keeps state. Standalone, offer to save it beside the
 branch's other notes, and list every untracked proof path so the user can delete it once the

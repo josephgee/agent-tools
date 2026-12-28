@@ -32,8 +32,9 @@ abandon. Never edited or summarized.
   Branch names, never shas.
 - Choose the strategy per PR and record it here before its branch is cut. State the executor's
   obligations at every handoff.
-- Lay a PR's net before its code; re-check it at every boundary and on every change after one. No
-  executor weakens a net proof.
+- Lay a PR's net before its code; re-check it at every boundary and on every change after one, per
+  SKILL.md's *Re-checking the net*: re-trace each changed unit that has no Traced line, a new use,
+  a new need or a changed promise, or that you are unsure of. No executor weakens a net proof.
 - A guest has handed back only when its six-heading report exists: copy it here, delete it, then
   check branch, tree and tests on disk. Close attempt lines in place; never remove or duplicate one.
 - No code on a PR until the previous suite run reads `0` (only `slice-tdd` starts early, paused).
@@ -76,13 +77,14 @@ in one write; a PR's entry appears when its strategy is chosen.
 - **Suite**: green: /home/me/.cache/slice-suite/myrepo-<feature-slug>-01
 - **Attempts**:
   - internal — shipped: reviewed
+- **Net check**: re-trace skipped: only <units> changed, all traced, no new use, need or changed promise | re-traced <units>: <why each>, found <entries, regressions or nothing>; not re-traced: <units>
 - **Review**: Dismissed: <finding — reason>; Open at cap: none
 - **Criteria proof**: <each criterion ID: the test or proof that satisfies it>
 - **Carry-forward**: <backlog items, out-of-scope gaps, earlier PRs' tests updated and how>
 - **Later-PR discoveries**: <a later-PR discovery, and what was done about it>
 - **Learned**: <decision context, folded into the squash commit>
 - **Review changes**:
-  - <comment, one line> → <what changed>; net: <new entries, or none>; suite: green
+  - <comment, one line> → <what changed>; net check: <as above, for the fix>; suite: green
 
 ### 02 — in progress
 - **Base**: <feature-slug>/01-<pr-slug> — declined: <feature-slug>/02-<pr-slug> with <commit>
@@ -96,6 +98,10 @@ in one write; a PR's entry appears when its strategy is chosen.
 - R1 — PR 03: <observer> <behaviour> as today, at <place>
   - agent: <command or path, read-only | mutating> | none; human: <steps → what they see>
   - committed: <path> | untracked: <path> | untracked (dropped): <path> — red against: <the deliberate break>
+  - human-only — red against: <the deliberate break, once the user has run it>   (no agent proof)
+
+Traced:
+- <each unit a re-trace covered, as its report has it>
 
 ## Criteria
 
@@ -124,8 +130,9 @@ Set **Last updated** at each:
 - **A background run's result** — `Suite` set to `green: <dir>` or `red: …, <dir>`, and back to
   `running: <dir>` at every restart.
 - **An abandon** — the abandoned `Attempts` line and the new strategy.
-- **Laying the net** — each entry's Net line, and the Session's **Net runner**; the runner and the
+- **Laying the net** — each entry's Net line, the report's Traced lines, and the Session's **Net runner**; the runner and the
   entry's path again for a guest's `net moved` line.
+- **Re-checking the net** — the PR's `Net check` line, added to after any later change.
 - **A review comment's fix** — its `Review changes` line.
 
 The blocked path's fresh attempt lines are writes too.

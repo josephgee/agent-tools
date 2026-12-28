@@ -49,7 +49,8 @@ Then re-enter [Running a PR](../SKILL.md#running-a-pr) by the ledger:
       go to step 5. Otherwise resume at step 3 after its squash. Then run
       `git -C "$top" status --short`: anything there is a review change interrupted before its
       amend — show the user and ask whether to finish it, per *A change before approval* in
-      [background-suite.md](background-suite.md), or discard it. Start the run only if Suite does
+      [background-suite.md](background-suite.md), or discard it. A `pending` on the PR's `Net check` line means a
+      change was amended but not checked: finish that section from its re-check. Start the run only if Suite does
       not read `green:` or a live `running:`, and re-present;
     - one commit with any other subject, or no **Suite** field → the boundary from step 1;
     - more than one → an unsquashed hand-back: the boundary from step 1;

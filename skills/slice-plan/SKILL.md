@@ -86,9 +86,9 @@ Fill each PR's fields per [plan-format.md](plan-format.md).
 ### 4. Regression net
 
 Delegate the `pin-impacted-flows` skill to a subagent, in `trace` mode over the code the drafted
-PRs touch. A spec cannot
-draw this net: "who else renders this?" is a fact about the code. Write each entry to the plan's
-Regression Net, and put its ID on the **Net** line of the first PR that touches its consumer. A spec's `(regression)` criteria stay acceptance criteria;
+PRs touch, given what each PR will change there. A spec cannot
+draw this net: "who else renders this?" is a fact about the code. Copy the report's Traced lines
+into the plan's Regression Net as they stand. Write each entry there too, and put its ID on the **Net** line of the first PR that touches its consumer. A spec's `(regression)` criteria stay acceptance criteria;
 the net covers what only the code shows. If the spec says other roles see the surface, trace their
 pages first.
 

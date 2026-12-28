@@ -95,9 +95,12 @@ otherwise commit it. Until the run finishes, leave its output alone — it is st
 Covers both a red run and a change the user asks for at the boundary's step 3 — the PR is not
 `shipped`, so it is still open. Stop the run as *To stop a run without restarting* says, so a
 resume reads it as stopped rather than dead and restarts nothing over a half-made change. Make the change on
-this branch, rerun the affected tests, and fold it into the PR's one commit:
+this branch, add `pending: <the change>, since <sha of HEAD>` to the PR's `Net check` line, and fold it into the PR's one commit:
 `git -C "$top" add -A && git -C "$top" commit --amend --no-edit`, with
-`top=$(git rev-parse --show-toplevel)` in the same call. Then
+`top=$(git rev-parse --show-toplevel)` in the same call. Then re-check the net (SKILL.md,
+*Re-checking the net*) over `git -C "$top" diff <that sha> HEAD`, and rerun the affected tests and
+the net's `read-only` agent proofs. If they turn anything up, fix it, amend, and repeat both over the
+same diff. Replace the `pending` text with the result, then
 start the run again and tell the user what changed; the new run is waited on like any other.
 
 ## Red before approval

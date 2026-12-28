@@ -219,7 +219,7 @@ Re-read the re-read set. Then:
 
 1. Confirm the targeted tests and the net's `read-only` agent proofs are green and the PR's
    behavior is observable — for a `refactor` or `scaffolding` PR, that behavior is *unchanged*.
-   **Then re-check the net**, per [Laying the net](#laying-the-net), over
+   **Then re-check the net**, per [Re-checking the net](#re-checking-the-net), over
    `git -C "$top" diff <previous-pr-branch>...HEAD`: the design moved since planning. A found
    regression is a consumer this PR breaks — under `direct`, fix the code and re-check; under any
    other strategy, it is `blocked`. **Do not run the full suite here**; step 3 starts
@@ -250,6 +250,7 @@ Re-read the re-read set. Then:
    reading the standard directly, never invoking `refactor`; a boundary fix may add a pin test —
    and log a kept one in the PR's Learned as the rule's `comment kept` line. Under `hand` or
    `navigator` the user makes each move; you name the rung.
+   **If the round committed any fix, re-check the net over those commits**: step 1 ran before them.
 3. **Squash the PR to one commit — before the user sees it.** **First confirm the tree is clean**
    (`git -C "$top" status --short` shows nothing), and that
    `git -C "$top" diff --stat <previous-pr-branch> HEAD -- <plans-dir>/` adds no file a guest left
@@ -271,8 +272,8 @@ Re-read the re-read set. Then:
    **Then start the full-suite run in the background**, per
    [The background suite run](#the-background-suite-run), present the PR for review — asking
    keep or drop per net proof (below) and *publish* or *hold* (step 4) — and stop,
-   telling the user the suite is running in this tree. Show every `comment kept` line in the PR's
-   Learned, and, when step 2 was skipped, the guest's dismissed findings and their reasons, and
+   telling the user the suite is running in this tree. Show the PR's
+   `Net check` line, every `comment kept` line in its Learned, and, when step 2 was skipped, the guest's dismissed findings and their reasons, and
    anything left open at its cap. This is where the user
    changes the design, rejects the slicing, reorders what's left, or calls the feature done early.
 
@@ -281,9 +282,7 @@ Re-read the re-read set. Then:
    as dropped, never asked. No answer is a drop; record each as `untracked (dropped): <path>`.
 
    **A change the user asks for here is an edit to this PR, on its branch — make it.** Stop the run,
-   make the change, re-trace and run the net as step 1 does, rerun the tests it touches, amend it
-   into the PR's one commit, and restart the
-   run, per *A change before approval* in
+   then make, re-check, test and restart, per *A change before approval* in
    [references/background-suite.md](references/background-suite.md). If the change is structural —
    a signature, a moved responsibility, a new type or module — send the new diff through one
    design-review round as in step 2 before re-presenting. It is a re-slice instead only when it
@@ -294,9 +293,9 @@ Re-read the re-read set. Then:
    changes no code: `git -C "$top" diff <that sha> <top branch of the stack>` must print nothing.
    Then re-slice the plan to match; a new PR may go before this one. The code already exists, so ask
    for no strategy and hand nothing off: each PR gets an `in progress` ledger entry with this one's
-   strategy, a Base line naming the branch below it, its Attempts line `handed back`, and no Suite
-   field, then goes through the boundary from this step, lowest first. Before each later one, wait
-   for the run below it to read `0`.
+   strategy, a Base line naming the branch below it, its Attempts line `handed back`, a copy of this
+   one's `Net check` line, and no Suite field, then goes through the boundary from this step, lowest
+   first. Before each later one, wait for the run below it to read `0`.
 4. **Approval is one of two answers: *publish*, recommended, or *hold*.** On either, first
    **apply the keeps**, each `git -C "$top" add -f <path> && git -C "$top" commit --amend
    --no-edit`, then delete its exclude line and set its Net entry to `committed: <path>` — the run
@@ -328,15 +327,42 @@ fresh subagent**, per that skill's *In a subagent*, with the absolute repo path 
 first, from a clean tree with no background run going:
 
 - **Before a PR's code** — `lay` mode, given the PR's Net entries from the plan.
-- **To re-check** (the boundary, a change before approval, a review comment) — `lay` mode over the
-  diff it names, given the ledger's Net section as the existing net. It re-traces, lays any new
-  entry, and names the existing entries the change reaches: re-run those that are human-only or
-  `mutating` with the user now.
+- **When a re-check triggers it** — `lay` mode, told to trace the units it names and no others, then
+  lay each new entry. Give it the diff, and the ledger's Net section as the existing net.
 
-Then run its **Needs the user** list with the user, in-session. Copy its report into the ledger's Net section, and add each `read-only` agent proof to the
+Then run its **Needs the user** list with the user, in-session, recording the break each
+proof failed under as its `red against`. Copy its report into the ledger's Net section, and add each `read-only` agent proof to the
 Session's **Net runner**. Every proof stays untracked until the boundary asks to keep it. A new entry
 is also added to the plan's Regression Net and to this PR's Net line: the one plan write outside
 re-slicing. Tell the user.
+
+### Re-checking the net
+
+Do this yourself, over the diff the calling step names. A subagent costs about 80k tokens even when
+it finds nothing, so delegate only what step 2 triggers. If the user asks for a full re-trace, trigger
+every unit.
+
+1. **List every unit the diff changes**: each component, hook, context, route or shared function.
+   Leave out tests, and new code that only this PR uses.
+2. **Compare each with its Traced line**, in the plan's Regression Net or the ledger's Net section,
+   the latest if there are several. Trigger a re-trace of a unit when:
+   - it has **no Traced line**, whatever else is traced in its file;
+   - it has a **new use**: search for its call sites; one is in a file its line doesn't list;
+   - it has a **new need**: something from where it is used (a provider, context, route, permission,
+     data) that its line doesn't name, directly or through something it calls;
+   - it has a **changed promise**: its existing users get something its line doesn't name, such as a
+     removed prop or a different return value, or lose an earlier fix it lists;
+   - or you are **unsure** of any of these. A small fix is no evidence: the break this
+     exists for was a review fix that moved a check into a shared hook.
+
+   Delegate the triggered units together, per *Laying the net*.
+3. **Check each ID on this PR's Net line in the plan**: its entry in the ledger's Net section has a
+   proof, and a `red against` naming the break that proof failed under. Lay any that is missing or
+   lacks either.
+4. **Re-run with the user** each human-only or `mutating` proof whose at-risk code the diff touches.
+   If unsure, ask.
+5. **Write the PR's `Net check` line** in the ledger, naming every unit from step 1. A later
+   re-check adds to it, never replaces it; a review comment's goes on its `Review changes` line.
 
 ### Re-slicing
 
@@ -379,7 +405,7 @@ Do not re-invoke the same guest on an unchanged PR; it stops in the same place.
 When the user brings review comments on a PR the ledger shows `shipped` (usually from the hosted
 PR), read [references/review-comments.md](references/review-comments.md) and
 follow it for every comment. The fix goes on that PR's branch as new commits, then the later
-branches are restacked. It never becomes a new PR, and never skips the re-trace, however small
+branches are restacked. It never becomes a new PR, and never skips the net re-check, however small
 the fix.
 
 ### Abandoning a strategy
