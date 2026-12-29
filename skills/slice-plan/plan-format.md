@@ -5,26 +5,24 @@ ordered PRs that deliver it.
 
 ## Location and name
 
-`<plans-dir>/slices-<feature-slug>.md`
+`.agent-plans/slices-<feature-slug>.md`, at the root of the worktree. The folder ignores itself, so
+nothing in it is ever committed, and a loop's rollback can't erase it. Before creating the file, run:
 
-- **`<plans-dir>`** — whichever of `plans/`, `docs/plans/`, or `.plans/` the repo already has.
-  Create `plans/` only if none exists. If more than one exists, ask rather than guessing.
-- **`<feature-slug>`** — a short kebab-case name derived from the confirmed feature definition
-  (`csv-export`, `session-timeout`). Confirm it at the alignment gate: it is permanent, and a loop
-  may use it to name branches.
+```bash
+d="$(git rev-parse --show-toplevel)/.agent-plans" && mkdir -p "$d" && echo '*' > "$d/.gitignore"
+```
+
+**`<feature-slug>`** is a short kebab-case name derived from the confirmed feature definition
+(`csv-export`, `session-timeout`). Confirm it at the alignment gate: it is permanent, and a loop
+may use it to name branches.
 
 The `slices-` prefix and the `# Slice Plan` heading let Startup find plans, renamed ones included.
-
-**The plan is never committed.** Add its path to `.git/info/exclude` when the file is created:
-`printf '%s\n' "<plans-dir>/slices-<feature-slug>.md" >> "$(git rev-parse --git-path info/exclude)"`,
-then confirm `git status --short` does not list it. An executor's `git add -A` would otherwise
-sweep it into a PR, and a loop's rollback would erase edits made to it.
 
 ## Who writes it
 
 - **`slice-plan`**, from creation until `Status` is `agreed`. After that, only `Ticket` and
   *Differs from ticket* lines, when tickets are published or a ticket is edited — or to set it back
-  to `drafting`, or to retire it.
+  to `drafting`, or to delete it.
 - **A loop**, after `agreed`, to re-slice: the `## PRs` section — PRs it has not started,
   or narrowing the current one — following `slicing.md`'s *Re-slicing*. It also adds Regression
   Net entries that a re-trace finds, each on the owning PR's Net line. Feature, criteria and
@@ -41,7 +39,7 @@ A template, filled in as you go.
 
 - **Feature slug**: <feature-slug>
 - **Status**: drafting
-- **Spec**: <plans-dir>/spec-<name>.md, or `none`
+- **Spec**: .agent-plans/spec-<name>.md, or `none`
 - **Design**: <path to a design document>, or `none`
 - **Split from**: <the parent feature's name or ticket ref>, or `none`
 - **Started**: YYYY-MM-DD
@@ -136,13 +134,7 @@ re-points every `Depends on` it affects, and no dependency may follow its depend
 ## Splitting into child plans
 
 When a split is agreed, write one plan per group **in place of the parent**: each with its own
-slug and exclude line, `Status: drafting`, `Split from` set, its own Feature sentence, the parent's
+slug, `Status: drafting`, `Split from` set, its own Feature sentence, the parent's
 Constraints, Spec and Design, and its PRs — `NN`s kept — and the criteria they advance, carried
-over as a draft. Retire the parent if it was already written. The user picks which
+over as a draft. Delete the parent if it was already written. The user picks which
 child, if any, goes through its gate now; the rest wait at Startup.
-
-## Retiring a plan
-
-Delete the file, then delete its one line from `"$(git rev-parse --git-path info/exclude)"`,
-leaving every other line alone. If the user keeps the plan as a record, keep the exclude line too:
-a file that stays without it gets committed by the next `git add -A`.

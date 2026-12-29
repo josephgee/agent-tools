@@ -5,19 +5,18 @@ the input a slicing plan adopts. It is a **snapshot**: written during the interv
 user's sign-off, and never edited after. Changes to the criteria after handoff belong to whatever
 plan adopted them, not here.
 
-It is never committed. Add its path to `.git/info/exclude` when you create it — an untracked file
-outside the exclude makes the working tree unclean for whatever runs next, and a later
-`git add -A` would sweep it into a commit.
-
 ## Location and name
 
-`<plans-dir>/spec-<name>.md`
+`.agent-plans/spec-<name>.md`, at the root of the worktree. The folder ignores itself, so nothing in
+it is ever committed. Before creating the file, run:
 
-- **`<plans-dir>`** — whichever of `plans/`, `docs/plans/`, or `.plans/` the repo already has.
-  Create `plans/` only if none exists. If more than one exists, ask rather than guessing.
-- **`<name>`** — a short kebab-case form of the feature's title (`csv-export`), chosen when you
-  create the file. It names the file and nothing else: it is not part of the feature's definition,
-  and a downstream plan names its own work however it likes.
+```bash
+d="$(git rev-parse --show-toplevel)/.agent-plans" && mkdir -p "$d" && echo '*' > "$d/.gitignore"
+```
+
+**`<name>`** is a short kebab-case form of the feature's title (`csv-export`), chosen when you
+create the file. It names the file and nothing else: it is not part of the feature's definition,
+and a downstream plan names its own work however it likes.
 
 ## Rules-in-force header
 

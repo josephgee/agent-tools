@@ -34,16 +34,15 @@ proof is an instruction, not a decision.
   `../slice-plan/references/slicing.md` directly, relative to this file, and never invoke the
   `slice-plan` skill — it would start a planning session of its own. **You write to the plan only
   to re-slice** (*Re-slicing*, below).
-- **The ledger** — this skill's own record, at `<plans-dir>/loop-<feature-slug>.md`, in the format
+- **The ledger** — this skill's own record, at `.agent-plans/loop-<feature-slug>.md`, in the format
   of [ledger-format.md](ledger-format.md): strategies, attempts, suite runs, ticked criteria,
   backlog. It outlives every attempt, which is what lets a strategy change.
-- **Reports** — `<plans-dir>/handback-<feature-slug>-<NN>.md`, written by a guest when it hands
+- **Reports** — `.agent-plans/handback-<feature-slug>-<NN>.md`, written by a guest when it hands
   back, copied into the ledger, then deleted.
 
-**None of the three is ever committed.** Setup adds each to `.git/info/exclude` — the plan is
-already there. Untracked is the point: the record of a failed attempt has to survive the rollback
-that erases the attempt, and untracked gets that for free, through every branch
-switch, `git restore` and squash. Guests commit with `git add -A`, so the exclude is not optional.
+**None of the three is ever committed**: `.agent-plans/`, at the root of the worktree, ignores itself.
+The record of a failed attempt has to survive the rollback that erases the attempt, and an ignored
+file does, through every branch switch, `git restore`, `git clean -fd` and squash.
 
 **Rules in Force**, the header at the top of the ledger, is copied verbatim at creation and never
 edited. This body is read into the conversation once, so a plan spanning many PRs dilutes it by
@@ -66,10 +65,13 @@ and a transition ships or destroys the wrong files.
 
 ## Startup
 
-Run `find plans docs/plans .plans -maxdepth 1 \( -name 'loop-*.md' -o -name 'slices-*.md' \) 2>/dev/null`
-exactly — patterns quoted, judged by output, not exit status. Never an ignore-aware search: these
-files are all in `.git/info/exclude`, so ripgrep skips them silently.
+From the repo root, run `find .agent-plans -maxdepth 1 \( -name 'loop-*.md' -o -name 'slices-*.md' \) 2>/dev/null`
+exactly — patterns quoted, judged by output, not exit status. Never an ignore-aware search: git
+ignores that folder, so ripgrep skips it silently.
 
+- **An agreed plan with no ledger, beside ledgers that show every PR in their plan `shipped`** — a finished feature's
+  files stay until its worktree is deleted. Offer the new plan (Setup) and the finished features, and
+  ask which.
 - **A ledger** — read [references/resume.md](references/resume.md) and follow it before anything
   else. With several, list them (feature, last updated) and ask which. If the user is bringing
   review comments on a shipped PR, see [Review comments](#review-comments-on-a-shipped-pr) instead.
@@ -92,9 +94,9 @@ files are all in `.git/info/exclude`, so ripgrep skips them silently.
    [ledger-format.md](ledger-format.md), the Session block complete, and the Criteria section
    listing every criterion ID from the plan, unticked. A ledger exists only once Setup has run, so
    resume never meets a half-set-up one.
-5. **Exclude the ledger and the reports from git:**
-   `printf '%s\n' "<plans-dir>/loop-<feature-slug>.md" "<plans-dir>/handback-<feature-slug>-*.md" >> "$(git rev-parse --git-path info/exclude)"`.
-   Confirm with `git status --short` — the ledger should not appear.
+5. **Make sure the folder ignores itself:**
+   `echo '*' > "$(git rev-parse --show-toplevel)/.agent-plans/.gitignore"`. Guests commit with
+   `git add -A`. Confirm with `git status --short` — the ledger should not appear.
 
 ---
 
@@ -159,7 +161,7 @@ status asserts the branch exists: `chosen` sends a resume to this step, `in prog
 ([references/background-suite.md](references/background-suite.md), *Waiting on it*). **The one
 exception is `slice-tdd`** (any mode), whose ACCEPT and design write no code: hand it off at once,
 with the *pause* paragraph from [references/hosted-handoff.md](references/hosted-handoff.md) added
-while the run is still going. It reports `paused: design done` after its design commit; wait for
+while the run is still going. It reports `paused: design done` once its design is agreed; wait for
 `0`, append a fresh `<strategy> — in progress` line, and invoke it again with no pause paragraph —
 its state file resumes it at BUILD.
 
@@ -205,7 +207,8 @@ exists at the path the block named, with all six headings. Read it as soon as th
 - **Complete** — copy it into the ledger: close the Attempts line with its Outcome (adding
   `reviewed` when its Review says so), and record its Review lists, Criteria proof, Carry-forward,
   Later-PR discoveries and Learned under the PR's entry, and for each `net moved` line update
-  the Net runner and the `## Net` entry's `committed:` path, never the plan. **Then delete the report.** Copy first:
+  the Net runner and the `## Net` entry's `committed:` path, never the plan. **Then**, on `handed back`, delete any state
+  file the guest left in `.agent-plans/` for this PR, **and last the report**. Copy first:
   the report is the only record of these until the ledger has them.
 
 Then judge the guest by disk, never by the report — per *Reading the result* in
@@ -252,10 +255,7 @@ Re-read the re-read set. Then:
    `navigator` the user makes each move; you name the rung.
    **If the round committed any fix, re-check the net over those commits**: step 1 ran before them.
 3. **Squash the PR to one commit — before the user sees it.** **First confirm the tree is clean**
-   (`git -C "$top" status --short` shows nothing), and that
-   `git -C "$top" diff --stat <previous-pr-branch> HEAD -- <plans-dir>/` adds no file a guest left
-   there — a guest that broke obligation 5 would ship its state file. Remove one with `git rm` and
-   commit before squashing. If `git -C "$top" merge-base --is-ancestor <previous-pr-branch> HEAD`
+   (`git -C "$top" status --short` shows nothing). If `git -C "$top" merge-base --is-ancestor <previous-pr-branch> HEAD`
    fails, the PR below was amended: rebase onto it first, per step 3 of *Red after approval* in
    [references/background-suite.md](references/background-suite.md), or the squash reverts the
    amendment.
@@ -312,8 +312,7 @@ Re-read the re-read set. Then:
 6. **Re-slice if this PR's `Kind` is `thread`, or if a Later-PR discovery calls for it** — per
    *Re-slicing*, below. Every PR behind the thread was drawn before its findings existed.
 7. **Verify the session can hand off cleanly here** — `git -C "$top" status --short` shows
-   nothing, and `git -C "$top" check-ignore -q` still succeeds for the plan and the ledger. Fix
-   either before stopping — unless the run is still going and the stray files are its output, which
+   nothing. Fix it before stopping — unless the run is still going and the stray files are its output, which
    its leftovers step clears.
 
 Then start the next PR at step 1 — including the strategy question.
@@ -414,12 +413,13 @@ Re-read the re-read set before any of this.
 
 Abandon when the strategy itself is wrong for the PR — whether you concluded that yourself or a
 guest reported `blocked` saying so, which is evidence and not the decision. **Propose it and wait
-for the user's confirmation**: the recipe throws away uncommitted work and runs `git clean`. Ask
+for the user's confirmation**, with the preview [references/abandon.md](references/abandon.md)
+opens with: the recipe throws away uncommitted work and runs `git clean`. Ask
 for the replacement strategy in the same message, with step 1's brief.
 
-Once confirmed, follow [references/abandon.md](references/abandon.md): restore the worktree from
-the previous PR's branch, commit the reversion the restore stages, and only then close the
-abandoned Attempts line and set the new strategy — the ledger write is last because the new
+Once confirmed, follow the rest of that file: close the
+abandoned Attempts line, delete the guest's state file, restore the worktree from the previous PR's
+branch, commit the reversion, and only then set the new strategy — that write is last because the new
 strategy's open line is what a resume reads as "ready for step 3". The ledger is untracked, so the
 restore never touches it: the record of the attempt survives the rollback that erases the attempt.
 Do it as one uninterrupted step.
@@ -453,11 +453,8 @@ entangled it — the abandoned attempts are the part worth reading. Then run Cle
 3. **Remove this feature's suite runs**, once none is still going — `rm -rf "<dir>"` for each
    `<dir>` a ledger **Suite** field names. Runs of other features share the parent `slice-suite`
    directory; touch nothing there you did not read from this ledger.
-4. **Settle the ledger, the net and the plan — once the user says every PR has merged.** Until
-   then review comments may still come in (*Review comments on a shipped PR*), and they need the
-   ledger and the net. Delete each untracked net proof the ledger's Net section lists, with its
-   exclude line. Offer to delete the ledger, and only then delete its exclude
-   line and the reports' pattern line from `"$(git rev-parse --git-path info/exclude)"`, leaving
-   every other line alone. If the user keeps it as the record of which strategy suited which PR,
-   leave its exclude line in place. Then offer to retire the plan, per `plan-format.md`,
-   *Retiring a plan*.
+4. **Delete each untracked net proof** the ledger's Net section lists, with its line in
+   `"$(git rev-parse --git-path info/exclude)"`, leaving every other line alone — **once the user says
+   every PR has merged**. Until then review comments may still come in (*Review comments on a shipped
+   PR*), and they need the net. The lines are shared by every worktree of the repo, so one left behind
+   hides a new file of that name. The plan and the ledger stay: they go with the worktree.

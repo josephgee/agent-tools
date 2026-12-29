@@ -226,8 +226,9 @@ function worktree(t, { branches = ['demo/01-first', 'demo/02-second', 'demo/03-t
   if (origin) git('remote', 'add', 'origin', origin);
   commit('base');
   branches.forEach(cut);
-  fs.mkdirSync(path.join(repo, 'plans'));
-  if (plan) fs.writeFileSync(path.join(repo, 'plans/slices-demo.md'), plan);
+  fs.mkdirSync(path.join(repo, '.agent-plans'));
+  fs.mkdirSync(path.join(repo, 'plans'));                     // the project's own, which flow-view leaves alone
+  if (plan) fs.writeFileSync(path.join(repo, '.agent-plans/slices-demo.md'), plan);
 
   const dataFile = path.join(view, 'data.js');
   return {
@@ -316,7 +317,7 @@ const gitLine = (nn, name, code, remote = 'none') => code === 'none'
   : ['pr', 'demo', nn, `demo/${nn}-${name}`, code, '', remote, 1, 1, 'a commit', 0, 0, 'none', 0].join('\t');
 const STATUS = ['meta\tmain\tdemo/02-second', gitLine('01', 'first', 'approved'), gitLine('02', 'second', 'building')].join('\n');
 const pageData = ({ status = STATUS, ...more } = {}) => `window.FLOW_DATA=${JSON.stringify({
-  t: START, worktree: 'wt', plans: 'plans', git: base64(status),
+  t: START, worktree: 'wt', plans: '.agent-plans', git: base64(status),
   files: { 'slices-demo.md': { m: 1000, b: base64(PLAN) } }, ...more,
 })};`;
 
@@ -326,7 +327,15 @@ test("each slice's card shows where git says the slice stands", async t => {
   page.load(wt.data());
   assert.deepEqual(statusChip(page.card('01')), ['done', 'approved']);
   assert.deepEqual(statusChip(page.card('03')), ['now', 'building — 1 commits']);
-  assert.match(page.header(), /^live · plans$/);
+  assert.match(page.header(), /^live · \.agent-plans$/);
+});
+
+test("a slice being built by slice-tdd shows its state file's phase, not a commit's", () => {
+  const page = openPage();
+  const building = gitLine('02', 'second', 'building').split('\t');
+  building[5] = 'DESIGN';
+  page.load(pageData({ status: ['meta\tmain\tdemo/02-second', gitLine('01', 'first', 'approved'), building.join('\t')].join('\n') }));
+  assert.deepEqual(statusChip(page.card('02')), ['now', 'building — DESIGN']);
 });
 
 test("the current slice's tab shows its name and behavior", () => {

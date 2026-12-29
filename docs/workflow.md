@@ -120,7 +120,7 @@ flowchart TD
 ## 5. The TDD steps: BUILD
 
 One Builder subagent runs all of this and never talks to you. Each phase re-reads the Rules in Force
-header, and its closing commit records the next phase. In `yolo` mode, RED and GREEN become one
+header, and it records the next phase once its work is committed. In `yolo` mode, RED and GREEN become one
 IMPLEMENT phase with no unit tests.
 
 ```mermaid

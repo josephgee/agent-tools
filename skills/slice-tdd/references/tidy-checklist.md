@@ -1,6 +1,6 @@
 # TIDY Checklists
 
-Applied once per slice, at TIDY, across the **whole slice diff** (state file excluded) — not per
+Applied once per slice, at TIDY, across the **whole slice diff** — not per
 test and not per milestone. The whole-diff aperture is the point: duplication introduced early in
 GREEN and repeated late is only visible here.
 

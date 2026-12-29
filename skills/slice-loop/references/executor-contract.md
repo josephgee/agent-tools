@@ -39,9 +39,7 @@ Whatever builds a PR owes exactly five things:
 4. **Commit its work on that branch.** The boundary squashes *commits*, not worktree state: an
    uncommitted PR fails the squash's `git commit` with "no changes added to commit".
 5. **Hand back before the squash, with a report.** No boundary review, PR or squash of its own. A
-   skill-shaped guest writes the report the block describes, and on `handed back` then makes a last
-   commit removing any file of its own it committed, such as a state file — nothing of the guest's
-   ships.
+   skill-shaped guest writes the report the block describes.
    **One exception: a guest whose own flow reviews its diff, iterating until clean** (`slice-tdd`
    today). It reports its review, and the boundary then skips its own (the boundary's step 2). Such a guest
    gets the adapted block in [hosted-handoff.md](hosted-handoff.md).

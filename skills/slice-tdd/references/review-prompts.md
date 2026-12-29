@@ -56,7 +56,7 @@ produced it. It checks whether the diff holds up on its own, to someone who neve
 **What the subagent receives** — nothing beyond this:
 
 - The diff for this slice:
-  `git -C <absolute-repo-path> diff <base-branch>...HEAD -- . ':(exclude)<plans-dir>/'`,
+  `git -C <absolute-repo-path> diff <base-branch>...HEAD`,
   where `<base-branch>` is the state file's Session `Base branch`. Resolve
   `git rev-parse --show-toplevel` yourself and paste the absolute path in; state it as the
   subagent's working directory, since a `$(...)` left unexpanded is evaluated in the subagent's own
@@ -66,9 +66,9 @@ produced it. It checks whether the diff holds up on its own, to someone who neve
 - Access to `design-principles` and `design-review`'s vocabulary for naming what it finds.
 - `<standard-path>`: `../../refactor/references/standard.md`, resolved from this file to an
   absolute path — the one rule set for comments.
-- Read access to the repository except `<plans-dir>/` and the Session's `Design` path, to find
+- Read access to the repository except `.agent-plans/` and the Session's `Design` path, to find
   what the diff's patterns already have elsewhere. Blindness is to the plan, not to the code.
-  `<plans-dir>` is the state file's directory; with Design `none`, delete
+  With Design `none`, delete
   `or <design-path>` from the prompt.
 
 **What it must not receive**: the design doc, the Design section of the state file (behavior
@@ -92,7 +92,7 @@ diff and tests say for themselves.
 > tag that finding `extends` too, naming the instances. Following a sound convention is not a
 > finding. Debt near the diff that
 > it does not add to is not a finding. Test lines far beyond production lines are one sign of a
-> repeated shape. Read nothing under `<plans-dir>/` or `<design-path>`, and no git history beyond
+> repeated shape. Read nothing under `.agent-plans/` or `<design-path>`, and no git history beyond
 > the diff: they describe the plan.
 > Do not speculate about intent you weren't given — review
 > what's in front of you.

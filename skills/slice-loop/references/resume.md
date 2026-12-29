@@ -10,12 +10,8 @@ the build: stop, show the user the difference, and ask how to reconcile it befor
 Report the feature, which of its PRs have merged (ask GitHub, not the ledger), the current PR and
 where it stands, its strategy and attempts so far, any PR whose **Suite** is still `running:` (read
 its status file now, per [background-suite.md](background-suite.md)), the criteria still unticked and
-the PRs remaining. **Confirm the plan, the ledger and the reports are still excluded** —
-`git -C "$top" check-ignore -q <path>` for the plan, the ledger and the current PR's report path
-`<plans-dir>/handback-<feature-slug>-<NN>.md` (it need not exist), with `top=$(git rev-parse
---show-toplevel)` and repo-root-relative paths — and append only the line that is missing, as
-Setup's one-liner writes it, before handing off to any guest. Without the `-C`, a check from a subdirectory returns a
-false negative and you append a duplicate.
+the PRs remaining. **Run Setup's *Make sure the folder ignores itself* command
+again** before handing off to any guest.
 
 **A shipped PR whose Suite reads `red:` comes first**: a reopen was interrupted, and its fix may sit
 uncommitted on that PR's branch. Finish it — [background-suite.md](background-suite.md), *Red after
@@ -29,7 +25,7 @@ on is its own for an `in progress` PR, and the previous PR's — the base branch
 **A report at the current PR's report path comes next**: the guest finished, and the session ended
 before the report was deleted. If the newest Attempts line is still open, copy it per
 [Reading a report](../SKILL.md#reading-a-report); if that line is already closed with the report's
-Outcome, it was copied — just delete it. Then route by the newest line.
+Outcome, it was copied — only do that section's deletions. Then route by the newest line.
 
 Then re-enter [Running a PR](../SKILL.md#running-a-pr) by the ledger:
 
@@ -64,11 +60,14 @@ Then re-enter [Running a PR](../SKILL.md#running-a-pr) by the ledger:
   - `<strategy> — blocked: …` →
     **[A guest that hands back blocked](../SKILL.md#a-guest-that-hands-back-blocked)**.
   - `<strategy> — abandoned: …` → the abandon was interrupted before its new strategy was
-    recorded. Ask for the new strategy as step 1 does, set **Strategy** and append its
+    recorded. Finish it first, from the preview in [abandon.md](abandon.md): each step is safe to
+    repeat. Ask for the new strategy as step 1 does, set **Strategy** and append its
     `in progress` line, then **step 3**. The branch already exists: **do not re-cut it**.
 
 **Before re-entering at step 3, check the tree is clean** — `git -C "$top" status --short`. The
 block promises the next guest a clean tree and tells it to skip the preflight that would notice, so
 a dead guest's uncommitted work becomes the new guest's first `git add -A`. If anything shows, show
-the user and ask whether to keep it — commit it on the branch yourself first — or discard it with
-the restore and clean in [abandon.md](abandon.md). Never hand off over a dirty tree.
+the user and ask whether to keep it — commit it on the branch yourself first — or discard it:
+preview with `git -C "$top" clean -fdn`, then `git -C "$top" restore --source=HEAD --staged --worktree -- .`
+and `git -C "$top" clean -fd`. Never the restore in [abandon.md](abandon.md): it also reverts the PR's
+commits, and the guest's state file would then be ahead of the code. Never hand off over a dirty tree.

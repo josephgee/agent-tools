@@ -1,6 +1,6 @@
 # Slice TDD State File Format
 
-Path: `<plans-dir>/slice-tdd-<feature-slug>-<NN>.md`, with the plans directory, feature slug and
+Path: `.agent-plans/slice-tdd-<feature-slug>-<NN>.md`, with the feature slug and
 two-digit slice number the host handed over.
 
 ---
@@ -19,6 +19,8 @@ milestone and ladder drop, each delegate's return, each REVIEW round, and SHIP.
 - The main session triages and asks; delegates research, review, build and fix; reads results and
   this file, never the diff. Every stop: one question, options, pick and why; do what a read-only
   command or one sensible answer settles; the gate, a departure and a `mutating` proof ask.
+- Save to this file whatever is decided or found at once, before the next action or question; never
+  commit it. Marking a step done is the exception: commit its work first, then mark it.
 - Keep existing behavior the slice sentence doesn't change; reshape structure, earlier slices'
   included. An earlier test it breaks: fixture first, else narrow, never weaker; committed alone.
 - Pin untested code before changing it: MAKE ROOM's, and an `extends` fix's instances. New interfaces get raising stubs; a RED test
@@ -83,7 +85,7 @@ fix">
 **Acceptance proofs persisted as suite tests** (asked at the gate): none | <which rows,
 and why>
 
-**Gate**: not yet reached | passed on YYYY-MM-DD | none (internal)
+**Gate**: <empty until DESIGN step 4> | not yet reached | rework: <the pushback> | passed on YYYY-MM-DD | none (internal)
 
 <Design doc substance — approach, trade-off considered and rejected with the deciding line,
 link to a throwaway skeleton if one was built and where it went (deleted, or kept as a
@@ -151,7 +153,7 @@ review fix) or moves a net proof, one line each. The hand-back report carries it
 <!-- Add this whole section when REVIEW starts, not at creation: its presence tells a resumed
 main session that REVIEW has started. -->
 
-- **Rounds**: <N; what triggered each extra round — a `structural-if-fixed` fix, and which>
+- **Rounds**: <N, plus `triaging` until its every finding is in a list; what triggered each extra round — a `structural-if-fixed` fix, and which>
 - **To fix**: <finding — `structural-if-fixed` | `local`, plus `extends`, one line each; the fix delegate empties
   this list>
 - **Fixed**: <one line each, written by the fix delegate>
@@ -170,8 +172,8 @@ main session that REVIEW has started. -->
 "no surprises". The report carries it to the host, which folds it into the squash commit.>
 
 ## Current Position
-- **Phase**: <ACCEPT | DESIGN | MAKE ROOM | RED | GREEN | IMPLEMENT | TIDY | REVIEW | SHIP | HAND BACK> — set by each
-  phase's closing commit to the phase that comes next, so it is always where work resumes
+- **Phase**: <ACCEPT | DESIGN | MAKE ROOM | RED | GREEN | IMPLEMENT | TIDY | REVIEW | SHIP | HAND BACK> — set to the
+  phase that comes next once a phase's work is committed, so it is always where work resumes
 - **Notes**: <a `departure`, as one line; otherwise empty>
 ```
 

@@ -13,8 +13,8 @@ From anywhere inside the worktree (path to your agent-tools clone; worth an alia
 It opens the page in a cmux browser pane (or prints the `file://` URL if cmux isn't on `PATH`),
 starts a background loop that refreshes it every 3 seconds, and returns. There is one loop per
 worktree: starting again replaces it, and it ends by itself when the worktree is removed. After
-`stop`, the page keeps its last data and its header says "flow-view stopped". Pass a plans dir if
-the worktree has more than one; set `FLOW_VIEW_INTERVAL` for a different refresh.
+`stop`, the page keeps its last data and its header says "flow-view stopped". It reads
+`.agent-plans/`; pass another folder to read that instead; set `FLOW_VIEW_INTERVAL` for a different refresh.
 
 The page and its `data.js` live in the worktree's git dir (`.git/worktrees/<name>/flow-view/`), so
 nothing is ever committed and `git worktree remove` cleans them up. Needs only `bash`, `git`,
@@ -62,12 +62,12 @@ A flow-view started before an update keeps running the old version: start it aga
 
 **Where each PR stands comes from git and GitHub's approval, not from the files.** Agents annotate the ledger and write
 it late, so the page takes each PR's status from what the step itself leaves: its branch
-(`<feature-slug>/NN-…`), its commits (the last `slice-tdd:` one gives the phase), the remote, a
+(`<feature-slug>/NN-…`), its commits, the remote, a
 suite run's `status` file (the boundary starts one right after the squash), whether a state file or
 hand-back report exists, and net proofs (literal paths in `info/exclude` that exist untracked in
 this worktree). Merged means every commit's patch is on `origin/<base>`, so GitHub squash-merges
 count. `flow-status` computes it; run it alone for the same verdicts as text. The plan supplies only
-the PR list; criteria ticks and the ledger tab still read the ledger. A PR whose branch hasn't been
+the PR list, and the slice-tdd state file the phase; criteria ticks and the ledger tab still read the ledger. A PR whose branch hasn't been
 cut reads not started and is never the current PR; with none current, the flow card says so.
 
 The page parses the spec, plan, ledger and slice-tdd state formats for their content. If one of those changes and the

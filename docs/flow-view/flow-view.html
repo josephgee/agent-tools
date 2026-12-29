@@ -231,7 +231,7 @@ function prStatus(F, nn){
   if (r.code === 'squashed') return pushed ? {cls:'done', label:'squashed · pushed', r} : {cls:'you', label:'squashed — your review', r};
   if (r.handback) return {cls:'now', label:'handed back — the host is checking it', r};
   if (r.code === 'cut') return {cls:'now', label:'branch cut, no commits yet', r};
-  return {cls:'now', label:`building${r.phase?` — last slice-tdd commit: ${r.phase}`:` — ${r.n} commits`}`, r};
+  return {cls:'now', label:`building${r.phase?` — ${r.phase}`:` — ${r.n} commits`}`, r};
 }
 function githubLink(F, nn){
   const pr = GITHUB_PRS[gitRow(F, nn)?.branch];

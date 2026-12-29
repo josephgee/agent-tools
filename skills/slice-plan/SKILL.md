@@ -1,7 +1,7 @@
 ---
 name: slice-plan
 description: "Plans a feature as an ordered sequence of independently reviewable PRs — mostly vertical slices of deliverable behavior, the occasional refactor — with the dependencies between them, then stops at an agreed plan file without building anything. Use when asked to plan, scope, slice or break down a feature, bug fix or ticket before building it; to decide whether a feature should split into smaller features; or to turn a feature into independent tickets. Adopts a signed-off spec, or treats existing tickets as source material. Building the plan is a separate loop's job."
-compatibility: "Requires git — the plan file is kept untracked via .git/info/exclude. Requires the pin-impacted-flows skill, which draws the plan's regression net. Reads the codebase, and any ticket system the session has a tool for; writes to a ticket only on the user's yes for that edit."
+compatibility: "Requires git — the plan file is kept untracked, in a folder that ignores itself. Requires the pin-impacted-flows skill, which draws the plan's regression net. Reads the codebase, and any ticket system the session has a tool for; writes to a ticket only on the user's yes for that edit."
 metadata:
   soft-deps: pin-impacted-flows
 ---
@@ -22,15 +22,13 @@ Terms used throughout:
 
 ## Startup
 
-Run `find plans docs/plans .plans -maxdepth 1 -name 'slices-*.md' 2>/dev/null`, keeping the
-pattern quoted and judging by the output rather than the exit status: an unquoted
-`plans/slices-*.md` matching nothing makes zsh print "no matches found" and never run `find`, and
-a missing plans directory makes `find` exit non-zero even when it found a plan. If that finds
-nothing, run `grep -rl "# Slice Plan" plans/ docs/plans/ .plans/ 2>/dev/null` — a renamed file is
-still a plan. Never a plain ignore-aware search: the plan is in `.git/info/exclude`, so ripgrep
-skips it silently.
+From the repo root, run `find .agent-plans -maxdepth 1 -name 'slices-*.md' 2>/dev/null`, keeping the
+pattern quoted: unquoted and matching nothing, it makes zsh print "no matches found" and never run
+`find`. If that finds nothing, run `grep -rl "# Slice Plan" .agent-plans/ 2>/dev/null` — a renamed
+file is still a plan. Never a plain ignore-aware search: git ignores that folder, so ripgrep skips it
+silently.
 
-Also look for specs: `find plans docs/plans .plans -maxdepth 1 -name 'spec-*.md' 2>/dev/null`. Only
+Also look for specs: `find .agent-plans -maxdepth 1 -name 'spec-*.md' 2>/dev/null`. Only
 a spec whose `Status` reads `signed off` is ready to plan; mention a `drafting` one, and ignore an
 `adopted:` one.
 
@@ -101,9 +99,8 @@ write the children instead of this plan, then take the one the user picks throug
 
 ### Write it down before the gate
 
-Steps 1–5 exist only in the conversation otherwise, and a compaction loses them. Choose the plans
-directory, create the plan file with `Status: drafting`, and exclude it from git — both per
-[plan-format.md](plan-format.md).
+Steps 1–5 exist only in the conversation otherwise, and a compaction loses them. Create
+the plan file with `Status: drafting`, per [plan-format.md](plan-format.md).
 
 ### Alignment gate
 
@@ -116,9 +113,8 @@ aligned?"*
 
 - **Yes** — set `Status: agreed`, and set the adopted spec's `Status` to
   `adopted: <plan path>`, unless an earlier child already did, so Startup never offers it again.
-- **Changes** — make them and re-present. A changed slug renames the file and its exclude line.
-- **Declined outright** — retire the plan per [plan-format.md](plan-format.md), or Startup offers
-  it next session.
+- **Changes** — make them and re-present. A changed slug renames the file.
+- **Declined outright** — delete the plan file, or Startup offers it next session.
 
 ## After the gate
 
@@ -129,5 +125,5 @@ Stop. Offer next steps, starting none:
 - **Publish tickets** — only with a tool the session has for the tracker, and only on the user's
   yes for each write. What becomes a ticket — the feature, each child feature of a split, or each
   PR — is the user's call. Each carries its behavior, its criteria in full and its dependencies, so
-  it stands alone. Once the user says the tickets have taken over, offer to retire the plan.
+  it stands alone. Once the user says the tickets have taken over, offer to delete the plan.
 - **Stop here** — the plan stays on disk for later.

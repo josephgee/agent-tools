@@ -3,7 +3,7 @@
 # browser pane. Run it from inside the worktree; it starts a background loop and returns.
 #
 #   flow-view [plans-dir]     start (or restart) the view; plans-dir is relative to the worktree
-#                             root, default whichever of plans/, docs/plans/, .plans/ exists
+#                             root, default .agent-plans
 #   flow-view stop            stop this worktree's loop
 #
 # Copies flow-view.html into the worktree's git dir (never tracked, removed with the worktree)
@@ -113,20 +113,9 @@ if [ "${1:-}" = "stop" ]; then
   exit 0
 fi
 
-if [ $# -gt 0 ]; then
-  plans="$1"
-else
-  plans=""
-  for d in plans docs/plans .plans; do
-    [ -d "$top/$d" ] || continue
-    if [ -n "$plans" ]; then
-      echo "flow-view: both $plans/ and $d/ exist; pass the one to watch" >&2; exit 1
-    fi
-    plans="$d"
-  done
-fi
-if [ -z "$plans" ] || [ ! -d "$top/$plans" ]; then
-  echo "flow-view: no plans dir (plans/, docs/plans/, .plans/) under $top" >&2; exit 1
+plans="${1:-.agent-plans}"
+if [ ! -d "$top/$plans" ]; then
+  echo "flow-view: no $plans/ under $top" >&2; exit 1
 fi
 
 mkdir -p "$out"

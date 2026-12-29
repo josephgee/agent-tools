@@ -4,10 +4,10 @@ The ledger records how an agreed plan is being built: per PR, which strategy is 
 were tried and abandoned, its suite run, and what its executor reported; plus which criteria are
 ticked and the backlog. What each PR *is* stays in the plan; the ledger keys on the plan's `NN`.
 
-It is never committed — excluded at Setup — so the record of a failed attempt survives the rollback
+It is never committed — `.agent-plans/` ignores itself — so the record of a failed attempt survives the rollback
 that erases the attempt. SKILL.md's *Files* has the reasoning.
 
-`<plans-dir>/loop-<feature-slug>.md`, in the plan's directory, under the plan's slug.
+`.agent-plans/loop-<feature-slug>.md`, beside the plan, under the plan's slug.
 
 ---
 
@@ -38,13 +38,13 @@ abandon. Never edited or summarized.
 - A guest has handed back only when its six-heading report exists: copy it here, delete it, then
   check branch, tree and tests on disk. Close attempt lines in place; never remove or duplicate one.
 - No code on a PR until the previous suite run reads `0` (only `slice-tdd` starts early, paused).
-  While it runs, change nothing outside the plans dir.
+  While it runs, change nothing outside `.agent-plans/`.
 - No boundary over a red test. Review, commit fixes, squash, start the suite run, then present.
 - Abandon only on the user's confirmation, then run `references/abandon.md` as one step.
 - Before any message that stops for the user: one question, its options, your pick and why; what
   a read-only command answers, run instead. Always ask before leaving the machine, discarding work
   you didn't write, or choosing or abandoning a strategy.
-- The plan, this ledger and reports are never committed. Never `git add` or `clean -x` them.
+- Nothing in `.agent-plans/` is ever committed. Never `git add -f` or `clean -x` it.
 - A PR the user took by hand is theirs: write no code in it.
 - Push only a branch already on the remote, or on an approval answered *publish*, or when the
   user asks. Open a PR only on the latter two. A force push needs its own yes, or a yes to a rebase
@@ -60,7 +60,7 @@ in one write; a PR's entry appears when its strategy is chosen.
 
 ```markdown
 ## Session
-- **Plan**: <plans-dir>/slices-<feature-slug>.md
+- **Plan**: .agent-plans/slices-<feature-slug>.md
 - **Base branch**: <local branch PR 01 is cut from>
 - **PR target**: <the branch the stack merges into, as the remote names it>
 - **Test runner**: `<command>`

@@ -33,8 +33,8 @@ test('flow-view keeps refreshing, and its files and loop go with their worktree'
     assert.equal(r.status, 0, `${cmd} ${args.join(' ')}: ${r.stderr}`);
     return r.stdout.trim();
   };
-  fs.mkdirSync(path.join(main, 'plans'), { recursive: true });
-  fs.writeFileSync(path.join(main, 'plans/slices-demo.md'), '# Slice Plan\n\n## PRs\n\n### 01 — first\n');
+  fs.mkdirSync(path.join(main, '.agent-plans'), { recursive: true });
+  fs.writeFileSync(path.join(main, '.agent-plans/slices-demo.md'), '# Slice Plan\n\n## PRs\n\n### 01 — first\n');
   run(main, 'git', ['init', '-q', '-b', 'main']);
   run(main, 'git', ['add', '.']); run(main, 'git', ['commit', '-qm', 'plan']);
   run(main, 'git', ['worktree', 'add', '-q', wt, '-b', 'demo/01-first']);

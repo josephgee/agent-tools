@@ -7,7 +7,7 @@ watch it, and you decide when the next PR's code may start (SKILL.md, *Hand off*
 The tree is idle while it runs — the next PR's code is held until the run reads `0` — and that
 idleness is what the result rests on:
 
-**While the run is going, nothing outside the plans directory changes.** No code edit, no `git
+**While the run is going, nothing outside `.agent-plans/` changes.** No code edit, no `git
 switch` to a branch with a different tree, no `git restore` or `clean` — by you, an executor, or
 the user. Ledger writes and cutting the next PR's branch from the shipped one all leave the code untouched and are fine. Anything else — a fix for a
 red run, a change the user asks for — **stops the run first**, and the recipe below restarts it
@@ -120,7 +120,7 @@ propose it as a new PR before the next one, per SKILL.md's *Re-slicing*, instead
 
 1. Set the shipped PR's **Suite** to `red: <failing tests>, <dir>`. If the next PR's
    branch is cut, confirm it holds no code:
-   `git -C "$top" diff --stat <shipped-branch> <next-pr-branch> -- . ':(exclude)<plans-dir>/'`
+   `git -C "$top" diff --stat <shipped-branch> <next-pr-branch>`
    prints nothing. If it prints anything, stop and show the user — this recipe assumes none.
 2. Show the user the failure and the fix you propose. On approval, with the repo clean, switch
    to the shipped branch, make the fix **uncommitted**, and run the full suite in the foreground
@@ -139,8 +139,7 @@ propose it as a new PR before the next one, per SKILL.md's *Re-slicing*, instead
 
    `--fork-point` finds where the next PR left the shipped branch from the reflog, however many
    amends came since, so no sha is carried between calls. The rebase moves the next PR's
-   non-code commits — a guest's state-file commits — onto the fixed PR and leaves you on the
-   next PR's branch.
+   branch onto the fixed PR and leaves you on it.
 4. The foreground run proved the fix, so record it as the result rather than running it twice:
    `echo 0 > "<dir>/status"`. Set **Suite** to
    `green: fixed — <what>, <dir>` and carry on with the next PR where its hold left it.

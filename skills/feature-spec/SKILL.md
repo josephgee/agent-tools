@@ -1,7 +1,7 @@
 ---
 name: feature-spec
 description: "Defines a feature or bug fix before it is planned or built: interviews the user one question at a time to settle what the correct behavior is, observed from outside, and what is and is not in scope, then writes a spec file of acceptance criteria with concrete examples, constraints, out-of-scope rulings, deferred questions, assumptions, and a non-binding design hypothesis. Keeps criteria to externally observable behavior, moving mechanisms ('add a column') into the hypothesis. Use when asked to write a spec, define a feature, write or review acceptance criteria or a user story, pin down what a bug fix should actually do, or settle scope before slicing or planning a feature. Also audits AC already written in a ticket. Not for refactors (no observable change to specify) or spikes (they produce knowledge, not behavior). Reads the codebase and other sources; writes only the spec file."
-compatibility: "Requires git — the spec file is kept untracked via .git/info/exclude. Reads the codebase, and any ticket system, knowledge base or chat source the session has a tool for; writes to none of them without the user's yes."
+compatibility: "Requires git — the spec file is kept untracked, in a folder that ignores itself. Reads the codebase, and any ticket system, knowledge base or chat source the session has a tool for; writes to none of them without the user's yes."
 ---
 
 # Feature Spec
@@ -42,10 +42,9 @@ behavior question again.
 
 ## Startup
 
-Run `find plans docs/plans .plans -maxdepth 1 -name 'spec-*.md' 2>/dev/null`, pattern quoted, and
+From the repo root, run `find .agent-plans -maxdepth 1 -name 'spec-*.md' 2>/dev/null`, pattern quoted, and
 judge by the output, not the exit status. Never use an ignore-aware search (ripgrep, or a glob tool
-built on it): spec files are in `.git/info/exclude`, so it skips them silently and you start a
-duplicate.
+built on it): git ignores that folder, so it skips them silently and you start a duplicate.
 
 - **Drafting specs** — list them (title, file) and ask whether this request continues one. To
   resume: read it in full; if its rules-in-force header is missing or differs from
@@ -73,9 +72,7 @@ create branches, or change any file but the spec.
 
 Then **create the spec file** per [spec-format.md](spec-format.md), which sets where it goes and
 how it is named: name it from the feature's title, write the rules-in-force header verbatim, set Kind and Status
-(`drafting`), fill Problem and Sources from what you gathered, and add the path to
-`.git/info/exclude`:
-`printf '%s\n' "<plans-dir>/spec-<name>.md" >> "$(git rev-parse --git-path info/exclude)"`.
+(`drafting`), and fill Problem and Sources from what you gathered.
 
 ## 2. Interview
 

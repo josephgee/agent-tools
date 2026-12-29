@@ -15,8 +15,11 @@ code), the target — `Acceptance Tests` in
 (the agreed approach, the interface sketch, the files it modifies, the test that will exercise the
 behavior sentence, the `Criteria tests` naming the test for each criterion, and outside `internal` mode which acceptance proofs the user chose to persist as
 suite tests). Its `Current Position` phase — MAKE ROOM, RED, GREEN, IMPLEMENT or TIDY — is where
-you start; every phase before it is done. Each phase's closing commit sets the phase to the next one, so that field is
-always the resume point.
+you start; every phase before it is done. Each phase commits its work and only then sets the phase to the next one, so
+that field is always the resume point, or just behind it: if `git log --oneline <base branch>..HEAD`
+shows the recorded phase's commits already there, check them against its steps and go on from the
+first one missing. Commits below a `revert abandoned …` commit don't count: that code is gone. The
+state file is git-ignored: write to it at once, never commit it.
 
 **If the tree is dirty on entry**, a previous delegate died mid-step: discard the uncommitted work
 per [discard.md](discard.md), then start at the recorded phase. In GREEN, its entry check then
@@ -33,13 +36,13 @@ phase is not one — commit and start that phase.
   something the agreed Design does not describe or contradicts: a new interface or type, a
   changed boundary or contract, a different data shape. Private helpers and internal structure
   inside the agreed shape are not departures. Stop at the moment you see it: discard uncommitted
-  work per [discard.md](discard.md), write the departure as one line in the state file's
-  `Current Position` notes, and commit the state file. Leave RED's tests in place; the delegator
+  work per [discard.md](discard.md), and write the departure as one line in the state file's
+  `Current Position` notes. Leave RED's tests in place; the delegator
   takes it to the user and may send a fresh session back to continue.
 - **`blocked: <what stopped it> at <sha>`** — the slice turns out to need splitting, or MAKE ROOM outgrows a few commits. Get back to green before
-  returning: delete RED's still-failing tests, keep the passing ones, record which went in the
-  state file's `RED` section (in `yolo`, revert to the last green commit), and commit
-  (`slice-tdd: blocked — <reason>`). Do not write a report or
+  returning: delete RED's still-failing tests, keep the passing ones (in `yolo`, revert to the last
+  green commit), commit (`slice-tdd: blocked — <reason>`), and record which went in the state
+  file's `RED` section. Do not write a report or
   hand anything back further; the delegator does.
 
 Never return with uncommitted changes. If a check fails on the way out, fix it before returning.
@@ -58,7 +61,7 @@ test that passed before it, and survives one repair attempt, is discarded per
 **Gate:** this phase runs only if the design will *modify* existing code (the Design section's
 file list), earlier slices' included. New files and pure additions never qualify, except
 code added inside a function over 100 lines. If the gate doesn't fire, write
-`skipped — <one-line reason>` under the state file's `MAKE ROOM`, set the phase to RED (IMPLEMENT in `yolo`), commit the state file, and move on.
+`skipped — <one-line reason>` under the state file's `MAKE ROOM`, set the phase to RED (IMPLEMENT in `yolo`), and move on.
 
 When it fires, in this order:
 
@@ -89,8 +92,8 @@ When it fires, in this order:
 If the preparatory refactor grows beyond a few commits, stop: it is a slice of its own. Return
 `blocked: make room outgrew the slice — <what>` so the loop can plan it ahead of this one.
 
-Record what was pinned and refactored under the state file's `MAKE ROOM`, set the phase to RED
-(IMPLEMENT in `yolo`), and commit the state file.
+Record what was pinned and refactored under the state file's `MAKE ROOM`, and set the phase to RED
+(IMPLEMENT in `yolo`).
 
 ---
 
@@ -141,10 +144,8 @@ Record what was pinned and refactored under the state file's `MAKE ROOM`, set th
    that doesn't fail under the mutation is not exercising what it claims — fix it or delete it
    before moving on. (A test that passes against a raising stub never calls the stub, so it fails
    this check.)
-5. Set the state file's phase to GREEN, then commit with
-   `git add -A && git commit -m "slice-tdd: red for <slice-slug>"`. From here to GREEN's exit,
-   state writes are appends only — pressure log, `Amendments`, `## Out of Scope` — and they ride the
-   next commit.
+5. Commit with `git add -A && git commit -m "slice-tdd: red for <slice-slug>"`, then set the state
+   file's phase to GREEN.
 
 ---
 
@@ -166,9 +167,9 @@ Record what was pinned and refactored under the state file's `MAKE ROOM`, set th
     MAKE ROOM plus the existing tests nearest the code you changed, picked with the runner's own
     file or directory filter. Run them once RED's tests all pass. A regression they turn up
     (something outside RED's tests broke) is fixed like any other red test; that run is not a flat
-    run and does not feed the tripwire, which only counts RED's own tests. Then set the phase to
-    TIDY and commit everything, the state file included
-    (`slice-tdd: green complete for <slice-slug>`), and go on to TIDY.
+    run and does not feed the tripwire, which only counts RED's own tests. Then commit
+    everything (`slice-tdd: green complete for <slice-slug>`), set the phase to TIDY, and go on to
+    it.
 - **Run only RED's tests at every coherent stopping point during implementation** — this is the
   one check the two bullets below key off of, and it's what stays cheap. Do not run it only when
   you expect a milestone: a run that isn't expected to show progress is exactly the one that
@@ -221,7 +222,7 @@ Record what was pinned and refactored under the state file's `MAKE ROOM`, set th
 - **Pressure log once, at exit**: *ugliest thing you wrote?* — "nothing" is not a legal answer —
   with a `steer now` or `hold` disposition. Gaps outside the slice go to `## Out of Scope`;
   anything that changes work the plan gives a later PR, to `## Later-PR Discoveries`.
-- Set the phase to TIDY and commit (`slice-tdd: implement <slice-slug>`).
+- Commit (`slice-tdd: implement <slice-slug>`), then set the phase to TIDY.
 
 ---
 
@@ -229,7 +230,7 @@ Record what was pinned and refactored under the state file's `MAKE ROOM`, set th
 
 **Re-read the Rules in Force header first.**
 
-1. **Refactor the whole slice diff** (state file excluded) with
+1. **Refactor the whole slice diff** with
    [tidy-checklist.md](tidy-checklist.md) — read it now — and Simple Design priority: tests pass >
    intention clear > no duplication > fewest elements. Clean tree before each step, commit after
    each green one: `slice-tdd: tidy — <what>`.
@@ -247,8 +248,8 @@ Record what was pinned and refactored under the state file's `MAKE ROOM`, set th
    Where there is no tooling, walk the diff's branches and say so — never claim the mechanical
    check ran when it didn't.
 4. Record in the state file's `TIDY` line what changed, the slice's net lines
-   (`git diff --shortstat` against the base, state file excluded), and how coverage was checked
-   (tool, or walked by hand). Re-run the targeted tests, set the phase to REVIEW, commit
-   (`slice-tdd: tidy for <slice-slug>`), and return `exit`.
+   (`git diff --shortstat` against the base), and how coverage was checked
+   (tool, or walked by hand). Re-run the targeted tests, commit anything left
+   (`slice-tdd: tidy for <slice-slug>`), set the phase to REVIEW, and return `exit`.
 
 Pressure-log `hold`s are not yours to drain; the delegator does that at REVIEW.

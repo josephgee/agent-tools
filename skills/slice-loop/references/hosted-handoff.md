@@ -31,9 +31,7 @@ the alignment gate the block skips and survive:
 > marked unreviewed) and `Out of scope`. Never fix a finding that asks to tighten an earlier PR's or
 > the steel thread's test, or that asks for behavior this PR does not have: those are `Backlogged`,
 > however cheap. The host skips its own review and shows the user your dismissals, so keep them
-> honest, one line each. Otherwise write your report as the block's *Your report* says; then, on
-> `handed back`, make a last commit removing any file of your own you committed, such as a state
-> file: nothing of yours ships.
+> honest, one line each. Otherwise write your report as the block's *Your report* says.
 
 ### The mode paragraph, for `slice-tdd`
 
@@ -51,8 +49,8 @@ While the previous PR's suite run is still going, add this after the mode paragr
 once the run reads `0`, and when invoking a paused `slice-tdd` again.
 
 > **Pause before code.** Until you are invoked again, change no file outside your state file and
-> run no tests: the host's full-suite run is using this tree. After your design commit, before any
-> pinning or test, write your report with Outcome `<strategy> — paused: design done` and `none`
+> run no tests: the host's full-suite run is using this tree. Once your design is agreed and
+> saved, before any pinning or test, write your report with Outcome `<strategy> — paused: design done` and `none`
 > under every other heading, and hand back. The host invokes you again when you may go on.
 
 ### Adapting it for `navigator`
@@ -63,7 +61,7 @@ block keeps paragraphs **1, 2, 3 and 5**, numbered as such:
 
 - **Append to paragraph 2**: *"Coach the user through this PR. Write no code. Stop when they say
   the PR is done and the tests nearest their change are green, then hand back."*
-- **In paragraph 3, drop its last sentence** (the state file): navigator keeps its own file outside
+- **In paragraph 3, drop everything from "If your flow keeps a state file"**: navigator keeps its own file outside
   the repo, at its own path.
 - **Drop paragraph 4 entirely**, leaving the gap in the numbering — navigator commits nothing; the
   host confirms the user's work is committed.
@@ -84,7 +82,7 @@ block keeps paragraphs **1, 2, 3 and 5**, numbered as such:
 > - **Test runner**: `<command>`
 > - **Regression net**: `<the Net runner command, and each proof path it runs, committed or untracked, with the break it is red against>`, or `none`
 > - **Base branch**: `<previous-pr-branch — what this PR is reviewed against>`
-> - **Plans directory**: `<plans-dir>`; **feature slug**: `<feature-slug>`; **PR number**: `<NN>`
+> - **Feature slug**: `<feature-slug>`; **PR number**: `<NN>`
 > - **Design**: `<path, or none>` — context, not a decision you are bound by
 > - **Plan**: `<plan path>` — read-only context: its later PRs show what is *not* this PR's work.
 > - **Report path**: `<absolute path>`
@@ -125,8 +123,9 @@ block keeps paragraphs **1, 2, 3 and 5**, numbered as such:
 > own is not yours, however much your own refactoring step wants it — report it under Later-PR
 > discoveries and move on. Preserve existing behavior unless the behavior sentence changes it; the
 > structure behind it, earlier PRs' included, evolves as this PR needs. If your flow keeps a state
-> file, put it in the plans directory under your own naming, using the slug and PR number above,
-> and copy the fields above into it rather than re-deriving them.
+> file, put it in `.agent-plans/` at the repo root, which git ignores, and never commit it. Use your
+> own naming, with the slug and PR number above, and copy the fields above into it rather than
+> re-deriving them.
 >
 > **4. Commit your work on this branch as you go, and leave it committed when you hand back.** The
 > host squashes committed history, not worktree state: an uncommitted PR fails the squash, and a
@@ -134,8 +133,7 @@ block keeps paragraphs **1, 2, 3 and 5**, numbered as such:
 >
 > **5. Hand back before the squash, with your report.** Do not squash, present a PR, write a PR
 > description, or run your own design review of the diff — the host reviews this PR at its
-> boundary. When you hand back `handed back`, write your report first, then make a last commit
-> removing any file of your own you committed, such as a state file: nothing of yours ships.
+> boundary.
 >
 > **Your report.** Write it to the report path, with exactly these six headings, each followed by
 > its content or `none` — a missing heading means you have not handed back:
@@ -177,6 +175,4 @@ live nor the abandon.
 - the targeted tests are green and no PR was presented;
 - the commits are on the branch you cut, and `git branch --list` shows no branch the ledger does
   not name, other than one left behind by a dropped PR;
-- `git -C "$top" diff --stat <previous-pr-branch> HEAD -- <plans-dir>/` adds no file of the
-  guest's;
 - `git -C "$top" status --short` is clean.

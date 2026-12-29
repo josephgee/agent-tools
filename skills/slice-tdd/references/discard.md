@@ -4,7 +4,7 @@ Any of these triggers this: GREEN's convergence tripwire (three flat runs), or a
 fix step — MAKE ROOM's preparatory refactor, GREEN's steer-now, TIDY's refactor, or the fix
 delegate's review or lint fix. Uncommitted work is an experiment, and refactors most often
 fail. The rule that makes throwing one away cheap: **start every refactor or fix step from a
-clean tree** (clean apart from the state file), and commit each step that leaves every previously
+clean tree**, and commit each step that leaves every previously
 passing test passing. The discard then removes exactly one step, never good work beside it.
 
 **Discard when** the tripwire fires, or when any refactor or fix step breaks a test that passed
@@ -12,18 +12,17 @@ before it and one repair attempt does not put it right.
 
 ```bash
 top=$(git rev-parse --show-toplevel)
-git -C "$top" restore --source=HEAD --staged --worktree -- . ':(exclude)<state-file>'
+git -C "$top" restore --source=HEAD --staged --worktree -- .
 git -C "$top" clean -fd -- <source dirs>
 ```
 
-- `<state-file>` is the repo-root-relative path of the slice-tdd state file; it is left alone, so
-  pressure-log entries and any uncommitted state write survive.
+- Neither command touches the state file, which is git-ignored, so its pressure-log entries survive.
 - `<source dirs>` are the repo-root-relative directories holding this slice's implementation and
-  tests (for example `src/` and `tests/`). Never the plans directory, and never a directory holding
+  tests (for example `src/` and `tests/`). Never a directory holding
   a design doc or anything else you meant to keep — `clean -fd` deletes untracked files there
   without asking.
 - Keep the `-C "$top"`: pathspecs follow the working directory, so from a subdirectory the discard
-  is silently partial and the state-file exclusion stops matching.
+  is silently partial.
 
 Then append one line to the pressure log saying what entangled — it is the only trace the
 experiment leaves — and resume. After the tripwire, drop to the ladder: pick one failing test,

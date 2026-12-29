@@ -43,12 +43,12 @@ about to change), RED, GREEN (IMPLEMENT in `yolo`), TIDY (refactor and coverage)
 This skill runs only as a guest, under a host's handoff block. **With no block, do nothing**: say
 this skill needs a host such as `slice-loop`, and stop. The block carries everything this skill
 reads — the slice's behavior, `Kind`, criteria, Constraints, test runner, regression net, base branch, branch,
-plans directory, feature slug, slice number (the block's PR number), mode, report path, design document and the plan's path, read-only — and owes five things: stay on
+feature slug, slice number (the block's PR number), mode, report path, design document and the plan's path, read-only — and owes five things: stay on
 the branch the host cut, leave your targeted tests green with a passing test for the slice's
 behavior, build only this slice and write no host file, commit as you go, and hand back before the
 squash, with a report. The block names your mode — `acceptance`, `internal` or `yolo` — which is
-also the name on your report's Outcome. It may carry a *pause* paragraph: then, after the design
-commit, you report `<mode> — paused: design done`, and the host invokes you again to resume at
+also the name on your report's Outcome. It may carry a *pause* paragraph: then, once the design
+is agreed and saved, you report `<mode> — paused: design done`, and the host invokes you again to resume at
 BUILD. **Where the block conflicts with a phase below, the block wins**, with one exception it
 grants: this skill runs its own REVIEW before hand-back.
 
@@ -69,7 +69,7 @@ Write it to the block's report path in the block's six-heading format, every hea
 
 - **Outcome** — `<mode> — handed back`, `<mode> — blocked: …` or `<mode> — paused: design done`.
 - **Review** — `reviewed`, then `## Review`'s `Dismissed`, `Backlogged`, `Open at cap` and
-  `Out of scope` lists — **only once REVIEW step 6 has committed**. Before that, `none`, even if a
+  `Out of scope` lists — **only once REVIEW step 6 is done**. Before that, `none`, even if a
   `## Review` section exists: a partial review reported as `reviewed` makes the host skip its own.
 - **Criteria proof** — the Design section's `Criteria tests`, each line with the result SHIP
   recorded on it; in `yolo`, each row's agent proof marked `read-only` or `mutating`.
@@ -78,15 +78,19 @@ Write it to the block's report path in the block's six-heading format, every hea
 - **Later-PR discoveries** — the `## Later-PR Discoveries` section.
 - **Learned** — the `Learned` line.
 
-A `paused` report carries `none` under every heading but Outcome. Leave the report untracked:
-never `git add` it or delete it, even where `git status` lists it — it is the host's to remove.
+A `paused` report carries `none` under every heading but Outcome. Never delete the report: it is
+the host's to remove.
 
 ## State File
 
-Maintain a state file at `<plans-dir>/slice-tdd-<feature-slug>-<NN>.md`, with the values the
-block gives, in the format of [state-format.md](state-format.md). It rides along in commits, so
-rolling back a commit restores code and session state together, and the hand-back's last commit
-removes it.
+Maintain a state file at `.agent-plans/slice-tdd-<feature-slug>-<NN>.md`, at the root of the
+worktree, with the values the block gives, in the format of [state-format.md](state-format.md). That
+folder ignores itself: the file is never committed, so a step that changes no code or test makes no
+commit.
+
+**Save as you go.** Write each decision, finding, dismissal, gap and discovery to the file as soon as
+it exists, before the next action or question: nothing else holds it. **Marking a step done is the
+exception: commit its work first.** The file may then be behind the code, never ahead of it.
 
 **Rules in Force**, the header at the top of the state file, is copied verbatim at creation and
 never edited. This body is read into the conversation once, and a long slice dilutes or compacts it
@@ -94,9 +98,8 @@ out; the file survives that. Each phase below says when to re-read the header; d
 unconditionally. If a resumed state file's header is missing or differs from the header in
 [state-format.md](state-format.md), replace it wholesale and verbatim before continuing.
 
-Keep its diff quiet: append entries and tick checkboxes, never reflow unchanged prose.
-
-**Every phase's closing commit sets `Current Position`'s phase to the next phase** — ACCEPT →
+**Every phase ends by committing its work, if it changed any code or test, and then setting
+`Current Position`'s phase to the next phase** — ACCEPT →
 DESIGN → MAKE ROOM → RED → GREEN (IMPLEMENT in `yolo`) → TIDY → REVIEW → SHIP → HAND BACK — so the recorded
 phase is always where work resumes. Setup records the first (ACCEPT, or DESIGN in `internal` mode).
 A phase recorded as MAKE ROOM, RED, GREEN, IMPLEMENT or TIDY means BUILD: the main session delegates it, and the delegate resumes at that
@@ -106,30 +109,33 @@ phase.
 
 ## Startup
 
-Look for `slice-tdd-<feature-slug>-<NN>.md` in the block's plans directory.
+Look for `.agent-plans/slice-tdd-<feature-slug>-<NN>.md` by its path; a search that honors gitignore
+skips it.
 
 - **Not found** — if a report already sits at the block's report path, this slice was handed back:
   say so and stop. Otherwise start fresh at Setup.
 - **Found** — read it. If its recorded slice behavior sentence or mode differs from the
-  block's, it is stale (the host re-sliced or switched strategy): `git rm -f` it,
-  commit that, and start fresh. Otherwise resume without asking — the host invoked you on this
+  block's, it is stale (the host re-sliced or switched strategy): delete it
+  and start fresh. Otherwise resume without asking — the host invoked you on this
   slice, which is the decision: confirm the checked-out branch matches Session's `Branch`, refresh
-  Session's `Regression net` from the block, re-apply this slice's `net moved` lines, and commit
-  it if it changed (the host lays the net between invocations), say in
-  one line which phase you resume at, and continue from the recorded phase. Work after a phase's
-  last commit is redone — including, in `acceptance` or `yolo` mode, a gate the user passed before the design
-  commit landed: present the design again rather than assume the agreement.
+  Session's `Regression net` from the block, re-apply this slice's `net moved`
+  lines (the host lays the net between invocations), say in
+  one line which phase you resume at, and continue from the recorded phase. A branch with no commits
+  is normal before BUILD. DESIGN resumes at its step 5 when the Design section's `Gate` reads `not yet reached`, at step 1
+  when it is empty or reads `rework`; `passed` or `none` means the design is done, so set the phase to
+  MAKE ROOM and ask nothing again.
 
 ### Setup
 
 1. Read the block. If `Kind` is `refactor` or `scaffolding`, report
    `<mode> — blocked: <kind> slice, no test-first move` now, before creating anything.
-2. Create the state file, starting with the Rules in Force header copied verbatim from
+2. Run `d="$(git rev-parse --show-toplevel)/.agent-plans" && mkdir -p "$d" && echo '*' > "$d/.gitignore"`,
+   then create the state file, starting with the Rules in Force header copied verbatim from
    [state-format.md](state-format.md). Fill in Session — mode, branch, base branch, test runner,
    regression net, plan, design,
    report path — and the slice's behavior sentence, criteria and Constraints, copied from the
    block, not re-derived or re-negotiated here: every delegate reads this file, not the block. Set its phase to ACCEPT
-   (`acceptance`, `yolo`) or DESIGN (`internal`). Do not commit it yet; that phase's commit does.
+   (`acceptance`, `yolo`) or DESIGN (`internal`).
 
 ---
 
@@ -162,8 +168,7 @@ the real system whether it accepts the change (a vendor's validate endpoint, a d
 finding. Mark each agent proof `read-only` or `mutating` (it writes to a real system, such as
 sending a test notification): BUILD reruns only the read-only ones.
 
-Set the phase to DESIGN, then commit:
-`git add <state-file> && git commit -m "slice-tdd: acceptance tests for <slice-slug>"`.
+Set the phase to DESIGN.
 
 ---
 
@@ -222,25 +227,25 @@ repository." Reading code is fine; probing behavior by running it waits for BUIL
    design work that enter the main session's context. If a finding demands more research, loop back
    through step 1. **Re-review (repeat step 2) when the revision changes the approach, the
    interface, or the rejected alternative; otherwise skip it.**
-4. **`acceptance` and `yolo` modes: re-read the Rules in Force header, then hold the human review gate, in the main
+4. **Handoff.** Write the design's substance — behavior list (`internal`), interface sketch,
+   design doc, the named behavior-sentence and criteria tests, the files to modify — into the state
+   file, and only there; later-PR findings go to `## Later-PR Discoveries`. BUILD's delegate reads nothing else, so treat the write as a handoff. Write its `Gate` line last,
+   `not yet reached` (`none` in `internal`): it says the design is whole and reviewed.
+5. **`acceptance` and `yolo` modes: re-read the Rules in Force header, then hold the human review gate, in the main
    session, never delegated.** Present the design doc and stop on one question: agree to the
    design, persisting which acceptance proofs as suite tests? It has already been vetted against
    design-principles and codebase patterns, so the gate is about direction and trade-offs. Give
    your pick per row with its reason — fragile, slow or tied to an environment weighs against —
    and never persist or skip one without their answer. Record the answer in the state file's
    Design section; any you keep are written in BUILD like other tests. Do not proceed to BUILD until
-   the user agrees; silence is not agreement. On pushback, a small revision you make directly; one
-   that needs more research or a rethink goes back through step 1, review included.
+   the user agrees; silence is not agreement. On pushback, a small revision you make directly, in the state file too; one
+   that needs more research or a rethink goes back through step 1, review included: first set `Gate` to
+   `rework: <the pushback>`.
 
    `internal` mode has no gate: a design that needs a new interface or contract the slice did not
    expect surfaces later as BUILD's `departure`, which goes to the user then.
-5. **Handoff.** Write the design's substance — behavior list (`internal`), interface sketch,
-   design doc, the named behavior-sentence and criteria tests, the files to modify — into the state
-   file, and only there; later-PR findings go to `## Later-PR Discoveries`. BUILD's delegate reads nothing else, so treat the write as a handoff.
 
-Set the phase to MAKE ROOM, then commit:
-`git add <state-file> && git commit -m "slice-tdd: design for <slice-slug>"`. If the block carries
-the pause paragraph, follow it now.
+Set the phase to MAKE ROOM. If the block carries the pause paragraph, follow it now.
 
 ---
 
@@ -248,13 +253,13 @@ the pause paragraph, follow it now.
 
 BUILD is where the context goes: pinning tests, test runs, mutation checks, implementation
 attempts, discards, refactors. None of it needs the user — amendments, out-of-scope gaps and the
-pressure log all land in the state file, and position lives in commits — so the main session hands all of
+pressure log all land in the state file, position included — so the main session hands all of
 it to one subagent and keeps only what comes back. One subagent, not one per phase: GREEN's
 amendment protocol edits RED's tests, and the session that wrote them knows what they were meant to
 pin; a resumed delegate gets that from RED's per-test table instead. The phases themselves are in
 [references/build.md](references/build.md), written for the subagent.
 
-1. **Delegate to a fresh subagent** after the design commit, and whenever a resume lands in BUILD
+1. **Delegate to a fresh subagent** once the phase is MAKE ROOM, and whenever a resume lands in BUILD
    (Startup, or a paused slice invoked again). Give it only: the absolute repo path, stated as its
    working directory; the state file's absolute path; and the absolute path of
    `references/build.md`, as its instructions. Do not hand it this file. It returns one line —
@@ -272,8 +277,8 @@ pin; a resumed delegate gets that from RED's per-test table instead. The phases 
    - **`exit`** — go on to REVIEW. The code itself is read only by REVIEW's subagent.
    - **`departure`** — the implementation needs something the agreed design doesn't cover. Take
      it to the user, scoped to the departure — in `acceptance` or `yolo` mode as a re-run of the human gate (DESIGN
-     step 4); in `internal` mode this is the first time the user sees the design, so show the
-     interface sketch with it. Agreed: record it in the state file's Design section, commit, and
+     step 5); in `internal` mode this is the first time the user sees the design, so show the
+     interface sketch with it. Agreed: record it in the state file's Design section and
      delegate again. Rejected: delegate again with the user's constraint added to the Design
      section; if no implementation fits it, the delegate returns `blocked`.
    - **`blocked`** — the delegate has already got back to green. Report
@@ -290,7 +295,8 @@ instructions are [references/fix.md](references/fix.md).
 **Entering REVIEW fresh** — no `## Review` section yet — add it from the template now, copy the
 `## Out of Scope` section's entries into its `Out of scope` list, and start at step 0. **Resuming**
 — the section exists — never re-add it: read `Rounds` and the lists, and continue where they show
-the work stopped — a non-empty `To fix` resumes at step 3, and an empty one after a recorded round
+the work stopped — with `Rounds` empty, resume at step 0; with the last round still `triaging`, at step 1 as
+the same round, since its findings were never all written down; otherwise a non-empty `To fix` resumes at step 3, and an empty one after a recorded round
 at step 4's check. The round count carries over; a resume never resets the cap.
 
 0. **Drain the pressure log.** Every `hold` gets a disposition now — fix, or dismiss with a
@@ -313,9 +319,10 @@ at step 4's check. The round count carries over; a resume never resets the cap.
    the guard, never by deleting it. In `yolo`, dismiss a finding that asks for unit tests, citing the
    mode — unless it names logic the slice owns (a branch, a transformation): that is a `departure`,
    since the mode no longer fits, and goes to the user per BUILD step 3. Record the round in
-   `Rounds`, and write fixes to the `## Review` section's `To fix` list, each with its tag, and
+   `Rounds` as `triaging` when the review returns, and drop that word only once every finding is in a
+   list. Write fixes to the `## Review` section's `To fix` list, each with its tag, and
    dismissals and backlog entries to their lists; the host shows the user every
-   dismissal. Commit the state file.
+   dismissal.
 3. **Delegate the fixes.** Give a fresh subagent only: the absolute repo path, as its working
    directory; the state file's absolute path; the absolute path of `references/fix.md`, as its
    instructions; and the job `review fixes`. It returns `exit: <sha>`, `departure: <what> at
@@ -336,7 +343,7 @@ at step 4's check. The round count carries over; a resume never resets the cap.
    the lint gate item passes vacuously.
 6. **List what no reviewer saw.** Every fix applied after the last review round ran — that
    round's fixes, `local` ones included, and every lint fix — goes under `Open at cap` as
-   `unreviewed: <change>`, one line each. Then set the phase to SHIP and commit the state file.
+   `unreviewed: <change>`, one line each. Then set the phase to SHIP.
    SHIP's fixes join the list the same way.
 
 ---
@@ -352,7 +359,7 @@ boundary:
    their confirmation. A `mutating` row runs only on the user's yes, asked with what it writes
    and where.
 2. **Unit tests** — the slice's tests (in `yolo`, only pins and persisted proofs) and the targeted
-   tests for every change since the design commit (review and lint fixes included) green on the
+   tests for every change on the slice's branch (review and lint fixes included) green on the
    final code. Write each `Criteria tests` line's result onto it — `pass`, `proven, not kept` for
    a test TIDY deleted, or the row's Status in `yolo` — for the report. Not the full suite: the host starts that in the background once you hand back.
 3. **Lint** — clean per REVIEW, or `none found`.
@@ -364,8 +371,8 @@ A failure here means fix it — as a `To fix` entry and a `review fixes` delegat
 last review fix); list each such fix per REVIEW step 6. Once all hold, **check `git status
 --short` before adding anything**: running the acceptance proofs can leave files in the repo (a
 downloaded response, a job's output), and `git add -A` would ship them — delete what the proofs
-left, keep only the slice's own changes. Set the phase to HAND BACK, then commit (`git add -A`,
-message `slice-tdd: ship <slice-slug>`).
+left, keep only the slice's own changes. If it still lists any, commit them (`git add -A`,
+message `slice-tdd: ship <slice-slug>`). Then set the phase to HAND BACK.
 
 ## HAND BACK
 
@@ -374,10 +381,8 @@ The gate has passed; this phase only reports. A resume landing here never re-run
 
 1. **Write the report** to the block's report path, from the state file, Outcome
    `<mode> — handed back`.
-2. **Then remove the state file**: `git rm -q <state-file> && git commit -m "slice-tdd: hand back
-   <slice-slug>"`. Confirm `git status --short` shows nothing but the report: nothing of yours
-   ships. In this order, an interruption between the two leaves a hand-back the host can see and a
-   stray file its boundary removes; the reverse leaves neither, and a resume rebuilds the slice.
+2. **Then delete the state file**, and confirm `git status --short` shows nothing. In this order, an interruption between the two leaves a hand-back the host can see and a
+   stray file it deletes with the report; the reverse leaves neither, and a resume rebuilds the slice.
 
 No squash, no PR; the host squashes, and presents your `Dismissed` and `Open at cap` lists to the
 user. A `blocked` or `paused` report keeps the state file — you resume from it.

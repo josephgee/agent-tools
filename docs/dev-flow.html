@@ -154,15 +154,15 @@ footer { margin-top: 12px; font-size: 13px; color: var(--muted); }
       <table>
         <tr><th></th><th>spec</th><th>plan</th><th>loop</th><th>tdd</th></tr>
         <tr><td>Rules in Force header in its file</td><td class="y">✓</td><td class="n">—</td><td class="y">✓</td><td class="y">✓</td></tr>
-        <tr><td>Files untracked via <code>.git/info/exclude</code></td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="n">—</td></tr>
+        <tr><td>Files untracked in <code>.agent-plans/</code></td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td></tr>
         <tr><td><code>find</code>, never ripgrep, at startup</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="n">—</td></tr>
         <tr><td>Heavy work in subagents</td><td class="n">—</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td></tr>
       </table>
       </div>
       <ul class="plain note" style="margin-top:8px">
         <li><b>Header:</b> re-read at fixed points; on disk, so it survives compaction and lands at the end of context. The plan file has none. The spec's is deleted at sign-off.</li>
-        <li><b>Untracked:</b> so <code>git add -A</code> can't ship it and a rollback can't erase it. slice-tdd's state file is the exception: it is committed, so rolling back a commit restores state too, and hand-back removes it.</li>
-        <li><b>find:</b> the files are excluded, so an ignore-aware search skips them and you start a duplicate. slice-tdd is told where its state file is.</li>
+        <li><b>Untracked:</b> so <code>git add -A</code> can't ship it and a rollback can't erase it. <code>.agent-plans/</code> ignores itself, and goes when its worktree is deleted.</li>
+        <li><b>find:</b> git ignores the folder, so an ignore-aware search skips them and you start a duplicate. slice-tdd is told where its state file is.</li>
         <li><b>Subagents:</b> slice-plan's net trace; slice-loop's net and design review; nearly all of slice-tdd. feature-spec interviews in-session.</li>
       </ul>
     </div>
@@ -177,7 +177,7 @@ footer { margin-top: 12px; font-size: 13px; color: var(--muted); }
       <h2>feature-spec</h2>
       <ol class="track">
         <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Startup</b><p><code>find</code> for <code>spec-*.md</code>. Resume a drafting one; a signed-off one reopens; an adopted one is frozen — changes go to its plan.</p></div></li>
-        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Gather</b><p>Input, codebase (what it does today), tickets and docs — read-only. Create the spec file, header verbatim, Status <code>drafting</code>, exclude it.</p></div></li>
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Gather</b><p>Input, codebase (what it does today), tickets and docs — read-only. Create the spec file, header verbatim, Status <code>drafting</code>.</p></div></li>
         <li class="step you"><span class="mk"></span><div><span class="who">you</span><b>Interview</b><p>One question at a time, each with a recommended answer. Problem → audit existing AC → actors → main path → edges → failures → what must not change → scope → constraints. Each answer written to the file at once.</p></div></li>
         <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Exit check</b><p>Against the file, not the conversation. Any failure is the next question.</p></div></li>
         <li class="step you"><span class="mk"></span><div><span class="who">you</span><b>Sign-off</b><p>Whole spec presented. On yes: header and Scope Candidates deleted, Status <code>signed off</code>.</p></div></li>
@@ -190,7 +190,7 @@ footer { margin-top: 12px; font-size: 13px; color: var(--muted); }
         <h3>In / out / done when</h3>
         <dl class="io">
           <dt>In</dt><dd>A one-liner, ticket or doc; the codebase, read-only. Declines refactors and spikes.</dd>
-          <dt>Out</dt><dd><code>&lt;plans-dir&gt;/spec-&lt;name&gt;.md</code>, led by <b>a numbered list of acceptance criteria — <code>AC1…ACn</code> — that the build must meet</b>, each with a concrete example. IDs are stable: a removed AC leaves a gap. Around them: constraints, out of scope, deferred, assumptions, design hypothesis.</dd>
+          <dt>Out</dt><dd><code>.agent-plans/spec-&lt;name&gt;.md</code>, led by <b>a numbered list of acceptance criteria — <code>AC1…ACn</code> — that the build must meet</b>, each with a concrete example. IDs are stable: a removed AC leaves a gap. Around them: constraints, out of scope, deferred, assumptions, design hypothesis.</dd>
           <dt>Done when</dt><dd>Every AC passes the observer test with an example, the rest of the exit check passes, and you sign off.</dd>
         </dl>
       </div>
@@ -227,7 +227,7 @@ footer { margin-top: 12px; font-size: 13px; color: var(--muted); }
         <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>PR sequence</b><p>Every PR drafted to the slicing criteria, beside — read from <code>slicing.md</code> in full, never from memory.</p></div></li>
         <li class="step sub"><span class="mk"></span><div><span class="who">subagent</span><b>Regression net</b><p><code>pin-impacted-flows</code> in <code>trace</code> mode over the code the PRs touch. Each entry owned by the first PR touching its consumer.</p></div></li>
         <li class="step you"><span class="mk"></span><div><span class="who">you</span><b>Split check</b><p>If it suggests splitting, you decide; a split writes child plans instead.</p></div></li>
-        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Write it down</b><p>Plan file, Status <code>drafting</code>, excluded — before the gate, so compaction can't lose it.</p></div></li>
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Write it down</b><p>Plan file, Status <code>drafting</code> — before the gate, so compaction can't lose it.</p></div></li>
         <li class="step you"><span class="mk"></span><div><span class="who">you</span><b>Alignment gate</b><p>Feature, criteria, constraints, net (human-only count), PRs, ticket diffs, the permanent slug, the spec's leftovers. “Are we aligned?”</p></div></li>
         <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Stop</b><p>Offers build, publish tickets, or stop. Starts none.</p></div></li>
       </ol>
@@ -237,7 +237,7 @@ footer { margin-top: 12px; font-size: 13px; color: var(--muted); }
         <h3>In / out / done when</h3>
         <dl class="io">
           <dt>In</dt><dd>A signed-off spec, tickets, or the conversation.</dd>
-          <dt>Out</dt><dd><code>&lt;plans-dir&gt;/slices-&lt;slug&gt;.md</code> — feature, AC, constraints, regression net, ordered PRs with dependencies.</dd>
+          <dt>Out</dt><dd><code>.agent-plans/slices-&lt;slug&gt;.md</code> — feature, AC, constraints, regression net, ordered PRs with dependencies.</dd>
           <dt>Done when</dt><dd>Every PR meets the slicing criteria and you say aligned: plan <code>agreed</code>, spec <code>adopted:</code>.</dd>
         </dl>
       </div>
@@ -261,7 +261,7 @@ footer { margin-top: 12px; font-size: 13px; color: var(--muted); }
       <div class="card">
         <h3>Status values</h3>
         <div class="status"><code>drafting</code><span class="arrow">→</span><code>agreed</code></div>
-        <p class="note">Back to drafting only to change feature, criteria, constraints, net or PRs — and with a ledger beside it, only on your yes. Retired = deleted, with its exclude line. After agreed, slice-loop writes only re-slices and net entries.</p>
+        <p class="note">Back to drafting only to change feature, criteria, constraints, net or PRs — and with a ledger beside it, only on your yes. After agreed, slice-loop writes only re-slices and net entries.</p>
       </div>
       <div class="card">
         <h3>Rules</h3>
@@ -284,7 +284,7 @@ footer { margin-top: 12px; font-size: 13px; color: var(--muted); }
     <div class="card">
       <h2>slice-loop</h2>
       <ol class="track">
-        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Setup, once</b><p>Confirm <code>agreed</code>; clean tree; base branch, fast-forwarded to the remote; full suite green (a red baseline is your call); create the ledger in one write; exclude ledger and reports.</p></div></li>
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Setup, once</b><p>Confirm <code>agreed</code>; clean tree; base branch, fast-forwarded to the remote; full suite green (a red baseline is your call); create the ledger in one write.</p></div></li>
       </ol>
       <div class="cycle">
         <span class="label">Per-PR cycle</span>
@@ -303,7 +303,7 @@ footer { margin-top: 12px; font-size: 13px; color: var(--muted); }
         ⏸ interrupted → a fresh session re-enters at the right step, from the ledger</p>
       </div>
       <ol class="track">
-        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Feature complete → Cleanup</b><p>Every PR shipped with suite green, every criterion ticked, backlog drained. Report the branch stack. Pushing is yours; ledger settled once you say all merged.</p></div></li>
+        <li class="step agent"><span class="mk"></span><div><span class="who">agent</span><b>Feature complete → Cleanup</b><p>Every PR shipped with suite green, every criterion ticked, backlog drained. Report the branch stack. Pushing is yours; untracked regression proofs deleted once you say all have merged.</p></div></li>
       </ol>
     </div>
     <div>
@@ -318,8 +318,8 @@ footer { margin-top: 12px; font-size: 13px; color: var(--muted); }
       <div class="card" style="border-color: var(--ink)">
         <h3>Rollback and resume</h3>
         <p>Two things make both cheap: <b>each PR's branch is cut from the previous PR's branch</b>, a known-good floor; and <b>the ledger is untracked</b>, so git operations on the code never touch it.</p>
-        <p><b>Rollback a bad direction.</b> On your yes: restore the tree from the previous PR's branch, clean only the derived dirs (dry run shown first), commit the reversion. Same branch, new strategy. The attempt line is closed <code>abandoned: &lt;what entangled&gt;</code>, never deleted: the record survives the rollback that erased the code.</p>
-        <p><b>Resume after an interruption, or for a fresh context.</b> Startup <code>find</code>s the ledger and re-enters by it. It checks the plan is still <code>agreed</code> with the same criterion IDs, the excludes are intact and the tree is clean. Then it goes by PR status and the newest attempt line, never re-asking a recorded strategy or re-cutting a branch. Inside a PR, slice-tdd resumes from its committed state file's phase.</p>
+        <p><b>Rollback a bad direction.</b> On your yes: preview what a clean would delete, close the attempt line, delete the guest's state file, restore the tree from the previous PR's branch, clean, commit the reversion. Same branch, new strategy. The attempt line reads <code>abandoned: &lt;what entangled&gt;</code>, never deleted: the record survives the rollback that erased the code.</p>
+        <p><b>Resume after an interruption, or for a fresh context.</b> Startup <code>find</code>s the ledger and re-enters by it. It checks the plan is still <code>agreed</code> with the same criterion IDs, the folder still ignores itself and the tree is clean. Then it goes by PR status and the newest attempt line, never re-asking a recorded strategy or re-cutting a branch. Inside a PR, slice-tdd resumes from its state file's phase.</p>
         <p class="note">Everything the loop needs is on disk, so starting a fresh session mid-plan is a normal choice, not just recovery.</p>
       </div>
       <div class="card">
@@ -392,7 +392,7 @@ footer { margin-top: 12px; font-size: 13px; color: var(--muted); }
         <div class="status"><b>Phase</b> <code>ACCEPT</code><span class="arrow">→</span><code>DESIGN</code><span class="arrow">→</span><code>MAKE ROOM</code><span class="arrow">→</span><code>RED</code><span class="arrow">→</span><code>GREEN</code><span class="arrow">→</span><code>TIDY</code><span class="arrow">→</span><code>REVIEW</code><span class="arrow">→</span><code>SHIP</code><span class="arrow">→</span><code>HAND BACK</code></div>
         <div class="status"><b>Outcome</b> <code>handed back</code> · <code>blocked:</code> · <code>paused: design done</code></div>
         <div class="status"><b>Acceptance row</b> <code>pending</code><span class="arrow">→</span><code>pass</code> | <code>fail</code> | <code>pass: user-confirmed</code></div>
-        <p class="note">Each phase's closing commit sets the next phase. The state file is committed, unlike every other file here.</p>
+        <p class="note">Each phase commits its work, then sets the next phase. The state file is saved at once and never committed.</p>
       </div>
       <div class="card">
         <h3>Rules in force</h3>
